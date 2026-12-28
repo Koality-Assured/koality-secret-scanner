@@ -28,9 +28,9 @@ This repository implements **Slice 0** of `koality-secret-scanner`:
 - **Detector interface**: typed `Rule`, `RulePack`, `ScanTarget`, `RawMatch`, and `Detector` protocol in [`src/secret_scanner/models.py`](src/secret_scanner/models.py).
 - **TOML rule-pack loader**: stdlib `tomllib` loader with strict schema validation in [`src/secret_scanner/rules_loader.py`](src/secret_scanner/rules_loader.py), wired to the bundled empty v0 pack at [`rules/empty-pack/pack.toml`](rules/empty-pack/pack.toml) (`pack_version = "0.0.0"`, `rules = []`).
 - **Envelope v0 emission & validation**: validates every output against the vendored canonical schema at [`schemas/findings-envelope-v0.schema.json`](schemas/findings-envelope-v0.schema.json) (`Koality-Assured/koality-findings-normalizer@fb3e585`; see [`schemas/PROVENANCE.md`](schemas/PROVENANCE.md)).
-- **Strict RFC 8259 JSON**: `allow_nan=False`, sorted keys, 2-space indent, LF line endings, trailing newline, deterministic SHA-256 `finding_id` / `evidence_hash`, and deterministic `ingested_at` (epoch sentinel `1970-01-01T00:00:00Z` when omitted).
+- **Strict RFC 8259 JSON**: `allow_nan=False`, sorted keys, 2-space indent, raw UTF-8 LF stdout/file output, trailing newline, deterministic SHA-256 `finding_id` / `evidence_hash`, and deterministic `ingested_at` (epoch sentinel `1970-01-01T00:00:00Z` when omitted).
 - **Offline by default**: zero network imports or calls anywhere in the package; no LLM calls.
-- **`koality-secret-scanner` CLI**: supports directory (`--path`) and stdin (`--stdin`) scan modes with documented exit codes (`0`, `1`, `2`).
+- **`koality-secret-scanner` CLI**: supports directory (`--path`, skipping `.git`, symlinks/Windows junctions, out-of-root paths, and NUL-byte binary files) and stdin (`--stdin`, explicit UTF-8 `errors="replace"` decoding and NUL-byte binary skipping) scan modes with documented exit codes (`0`, `1`, `2`).
 
 Provider rule packs, entropy tuning, CI baselines, deterministic redaction, SARIF emission, and GHCR/Action packaging are **not implemented yet** — see [Roadmap](#roadmap) below.
 

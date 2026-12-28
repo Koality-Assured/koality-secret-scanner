@@ -152,3 +152,26 @@ def test_load_rule_pack_missing_pack_toml(tmp_path: Path) -> None:
     empty_dir.mkdir()
     with pytest.raises(RulePackError, match="missing pack.toml"):
         load_rule_pack(empty_dir)
+
+
+def test_load_rule_pack_deeply_nested_toml_raises_rule_pack_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nested = tmp_path / "nested.toml"
+    nested.write_text("a = " + "[" * 2000 + "]" * 2000 + "\n", encoding="utf-8")
+    with pytest.raises(RulePackError, match="Invalid TOML"):
+        load_rule_pack(nested)
+
+    # Also verify RecursionError is converted explicitly regardless of Python build.
+    valid = tmp_path / "valid.toml"
+    valid.write_text(
+        'schema_version = "0"\npack_name = "p"\npack_version = "0.0.0"\nrules = []\n',
+        encoding="utf-8",
+    )
+
+    def _boom(_text: str) -> dict[str, object]:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr("secret_scanner.rules_loader.tomllib.loads", _boom)
+    with pytest.raises(RulePackError, match="Invalid TOML"):
+        load_rule_pack(valid)

@@ -5,6 +5,9 @@ from __future__ import annotations
 import ast
 import io
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -260,3 +263,99 @@ def test_no_network_imports_in_package() -> None:
                     offenders.append(f"{path.name}: from {node.module} import ...")
 
     assert offenders == []
+
+
+def test_subprocess_stdout_is_raw_utf8_lf_with_non_ascii_description(
+    tmp_path: Path,
+) -> None:
+    pack_dir = tmp_path / "unicode_pack"
+    pack_dir.mkdir()
+    description = "Synthetic marker \u2014 caf\u00e9 \u65e5\u672c\u8a9e."
+    (pack_dir / "pack.toml").write_text(
+        'schema_version = "0"\n'
+        'pack_name = "unicode-test-pack"\n'
+        'pack_version = "0.0.1"\n'
+        "\n"
+        "[[rules]]\n"
+        'id = "synth-unicode"\n'
+        'version = "1.0.0"\n'
+        f'description = "{description}"\n'
+        'severity = "low"\n'
+        'confidence = "high"\n'
+        'regex = "marker=([A-Z]{4}_[0-9]{4})"\n'
+        "secret_group = 1\n",
+        encoding="utf-8",
+    )
+
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "cp1252"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "secret_scanner.cli",
+            "scan",
+            "--stdin",
+            "--rules",
+            str(pack_dir),
+        ],
+        input=b"marker=TEST_0007\n",
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+
+    assert proc.returncode == EXIT_FINDINGS, proc.stderr.decode(
+        "utf-8", errors="replace"
+    )
+    assert b"\r\n" not in proc.stdout
+    assert proc.stdout.endswith(b"\n")
+    parsed = strict_json_loads(proc.stdout.decode("utf-8"))
+    assert validate_envelope(parsed) == []
+    assert parsed["findings"][0]["message"] == description
+
+
+def test_subprocess_stdin_invalid_utf8_and_nul_bytes(tmp_path: Path) -> None:
+    pack_dir = _write_synthetic_pack(tmp_path / "pack")
+
+    proc_invalid = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "secret_scanner.cli",
+            "scan",
+            "--stdin",
+            "--rules",
+            str(pack_dir),
+        ],
+        input=b"prefix=\xff\xfemarker=TEST_0009\n",
+        capture_output=True,
+        check=False,
+    )
+    assert proc_invalid.returncode == EXIT_FINDINGS, proc_invalid.stderr.decode(
+        "utf-8", errors="replace"
+    )
+    assert b"\r\n" not in proc_invalid.stdout
+    parsed_invalid = strict_json_loads(proc_invalid.stdout.decode("utf-8"))
+    assert validate_envelope(parsed_invalid) == []
+    assert len(parsed_invalid["findings"]) == 1
+
+    proc_nul = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "secret_scanner.cli",
+            "scan",
+            "--stdin",
+            "--rules",
+            str(pack_dir),
+        ],
+        input=b"marker=TEST_0009\x00\n",
+        capture_output=True,
+        check=False,
+    )
+    assert proc_nul.returncode == EXIT_CLEAN, proc_nul.stderr.decode(
+        "utf-8", errors="replace"
+    )
+    parsed_nul = strict_json_loads(proc_nul.stdout.decode("utf-8"))
+    assert parsed_nul["findings"] == []

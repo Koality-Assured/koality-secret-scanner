@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -31,6 +32,30 @@ def _normalize_rel_path(path: Path, root: Path) -> str:
     return posix
 
 
+def _is_link_or_junction(path: Path) -> bool:
+    """Return True for symlinks, Windows directory junctions, or reparse points."""
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    if callable(is_junction) and is_junction():
+        return True
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return True
+    reparse_attr = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    file_attrs = getattr(st, "st_file_attributes", 0)
+    return bool(reparse_attr and (file_attrs & reparse_attr))
+
+
+def _is_within_root(path: Path, resolved_root: Path) -> bool:
+    """Return True only if path resolves strictly inside resolved_root."""
+    try:
+        return path.resolve(strict=False).is_relative_to(resolved_root)
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def iter_directory_targets(
     root: Path,
     *,
@@ -38,7 +63,8 @@ def iter_directory_targets(
 ) -> list[ScanTarget]:
     """Enumerate UTF-8 text files under root in deterministic POSIX-sorted order.
 
-    Skips `.git` directories, symlinks, and binary files containing null bytes.
+    Skips `.git` directories, symlinks, Windows NTFS junctions/reparse points,
+    any entry resolving outside the scan root, and binary files containing NUL bytes.
     """
     if not root.exists():
         raise ScanError(f"Scan path does not exist: {root}")
@@ -49,11 +75,26 @@ def iter_directory_targets(
     collected: list[tuple[str, Path]] = []
 
     for dirpath, dirnames, filenames in os.walk(resolved_root, followlinks=False):
-        dirnames[:] = sorted(d for d in dirnames if d not in excluded_dirs)
         current_dir = Path(dirpath)
+        kept_dirs: list[str] = []
+        for dirname in sorted(dirnames):
+            if dirname in excluded_dirs:
+                continue
+            subdir = current_dir / dirname
+            if _is_link_or_junction(subdir) or not _is_within_root(
+                subdir, resolved_root
+            ):
+                continue
+            kept_dirs.append(dirname)
+        dirnames[:] = kept_dirs
+
         for filename in sorted(filenames):
             candidate = current_dir / filename
-            if candidate.is_symlink() or not candidate.is_file():
+            if (
+                _is_link_or_junction(candidate)
+                or not _is_within_root(candidate, resolved_root)
+                or not candidate.is_file()
+            ):
                 continue
             rel_posix = _normalize_rel_path(candidate, resolved_root)
             collected.append((rel_posix, candidate))
@@ -103,9 +144,19 @@ def scan_stdin(
     source_name: str = STDIN_SOURCE_NAME,
     ingested_at: str | None = None,
 ) -> dict[str, Any]:
-    """Scan text read from stdin offline and return a deterministic v0 envelope."""
+    """Scan text read from stdin offline and return a deterministic v0 envelope.
+
+    Consistent with directory scanning, input containing NUL bytes is treated
+    as binary and skipped (producing an empty findings list).
+    """
     if "\x00" in source_name or not source_name.strip():
         raise ScanError(f"Invalid stdin source name: {source_name!r}")
+    if "\x00" in text:
+        return build_envelope(
+            pack_name=pack.name,
+            pack_version=pack.version,
+            findings=[],
+        )
     normalized = _normalize_newlines(text)
     target = ScanTarget(path=source_name, content=normalized, source="stdin")
     findings = [

@@ -245,7 +245,7 @@ def load_rule_pack(pack_path: Path | str) -> RulePack:
 
     try:
         data = tomllib.loads(raw_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError) as exc:
         raise RulePackError(f"Invalid TOML in rule pack '{pack_file}': {exc}") from exc
 
     return validate_pack_data(data)

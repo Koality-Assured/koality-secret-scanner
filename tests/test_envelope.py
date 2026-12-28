@@ -106,3 +106,82 @@ def test_validate_envelope_rejects_unknown_top_key() -> None:
     errors = validate_envelope(env_bad)
     assert errors
     assert any("unexpected" in err for err in errors)
+
+
+def test_build_envelope_multi_finding_key_order_determinism() -> None:
+    def _make_finding(rule_id: str, path: str, line: int, reverse_keys: bool) -> dict:
+        loc = {"path": path, "start_line": line, "start_column": 1, "end_line": line}
+        ev = compute_evidence_hash(
+            snippet=f"{rule_id}:{line}", rule_id=rule_id, location=loc
+        )
+        fid = compute_finding_id(
+            scanner_name="koality-secret-scanner",
+            rule_id=rule_id,
+            rule_version="1.0.0",
+            location=loc,
+            evidence_hash=ev,
+        )
+        base = {
+            "confidence": "high",
+            "envelope_version": "0",
+            "evidence_hash": ev,
+            "finding_id": fid,
+            "location": dict(reversed(list(loc.items()))) if reverse_keys else loc,
+            "message": f"Matched {rule_id}.",
+            "rule_id": rule_id,
+            "rule_version": "1.0.0",
+            "scanner": {
+                "dialect_version": "0",
+                "name": "koality-secret-scanner",
+                "output_dialect": "koality-secret-scanner-json",
+                "version": "0.1.0",
+            },
+            "severity": "low",
+            "timestamps": {"ingested_at": "1970-01-01T00:00:00Z"},
+        }
+        return dict(reversed(list(base.items()))) if reverse_keys else base
+
+    f1 = _make_finding("r-alpha", "a.txt", 1, reverse_keys=False)
+    f2 = _make_finding("r-beta", "b.txt", 2, reverse_keys=False)
+    f1_rev = _make_finding("r-alpha", "a.txt", 1, reverse_keys=True)
+    f2_rev = _make_finding("r-beta", "b.txt", 2, reverse_keys=True)
+
+    env_a = build_envelope(pack_name="synth", pack_version="0.0.1", findings=[f1, f2])
+    env_b = build_envelope(
+        pack_name="synth", pack_version="0.0.1", findings=[f2_rev, f1_rev]
+    )
+    assert serialize_envelope(env_a) == serialize_envelope(env_b)
+    assert validate_envelope(env_a) == []
+
+
+def test_validate_envelope_rejects_end_line_before_start_line() -> None:
+    loc = {"path": "src/app.py", "start_line": 10, "start_column": 1, "end_line": 5}
+    ev = compute_evidence_hash(snippet="SYNTH_BAD_RANGE", rule_id="r-1", location=loc)
+    fid = compute_finding_id(
+        scanner_name="koality-secret-scanner",
+        rule_id="r-1",
+        rule_version="1.0.0",
+        location=loc,
+        evidence_hash=ev,
+    )
+    finding = {
+        "confidence": "high",
+        "envelope_version": "0",
+        "evidence_hash": ev,
+        "finding_id": fid,
+        "location": loc,
+        "message": "Synthetic range test.",
+        "rule_id": "r-1",
+        "rule_version": "1.0.0",
+        "scanner": {
+            "dialect_version": "0",
+            "name": "koality-secret-scanner",
+            "output_dialect": "koality-secret-scanner-json",
+            "version": "0.1.0",
+        },
+        "severity": "low",
+        "timestamps": {"ingested_at": "1970-01-01T00:00:00Z"},
+    }
+    env = build_envelope(pack_name="synth", pack_version="0.0.1", findings=[finding])
+    errors = validate_envelope(env)
+    assert any("end_line" in err and "start_line" in err for err in errors)

@@ -32,9 +32,29 @@ EXIT_FINDINGS = 1
 EXIT_USAGE_ERROR = 2
 
 
+def _read_stdin_text() -> str:
+    """Read raw stdin bytes and decode explicitly as UTF-8 (errors='replace').
+
+    Matches directory scanning parity: avoids OS locale decode errors and
+    preserves deterministic handling across platforms.
+    """
+    buffer = getattr(sys.stdin, "buffer", None)
+    if buffer is not None:
+        raw = buffer.read()
+        if b"\x00" in raw:
+            return "\x00"
+        return raw.decode("utf-8", errors="replace")
+    return sys.stdin.read()
+
+
 def _write_output(path_arg: str | None, content: str) -> None:
-    """Write deterministic LF UTF-8 output to file path or stdout."""
+    """Write deterministic LF UTF-8 output to file path or raw stdout bytes."""
     if path_arg is None or path_arg == "-":
+        buffer = getattr(sys.stdout, "buffer", None)
+        if buffer is not None:
+            buffer.write(content.encode("utf-8"))
+            buffer.flush()
+            return
         sys.stdout.write(content)
         return
     out_path = Path(path_arg)
@@ -126,13 +146,13 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
     try:
         if args.use_stdin:
-            content = sys.stdin.read()
+            content = _read_stdin_text()
             envelope = scan_stdin(content, detector, pack, ingested_at=ingested_at)
         else:
             envelope = scan_directory(
                 args.scan_path, detector, pack, ingested_at=ingested_at
             )
-    except (ScanError, OSError, UnicodeDecodeError) as exc:
+    except (ScanError, OSError, UnicodeDecodeError, UnicodeEncodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE_ERROR
 
@@ -150,7 +170,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
     try:
         _write_output(args.output_file, serialized)
-    except OSError as exc:
+    except (OSError, UnicodeEncodeError) as exc:
         print(f"error: failed to write output: {exc}", file=sys.stderr)
         return EXIT_USAGE_ERROR
 
