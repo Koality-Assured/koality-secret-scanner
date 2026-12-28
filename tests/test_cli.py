@@ -77,7 +77,7 @@ def test_scan_directory_empty_pack_matches_golden(
 ) -> None:
     expected = GOLDEN_EMPTY.read_bytes().decode("utf-8")
 
-    code = main(["scan", "--path", str(CLEAN_FIXTURE)])
+    code = main(["scan", "--path", str(CLEAN_FIXTURE), "--rules", str(EMPTY_PACK)])
     captured = capsys.readouterr()
 
     assert code == EXIT_CLEAN
@@ -100,6 +100,21 @@ def test_scan_directory_empty_pack_matches_golden(
     )
     assert code_file == EXIT_CLEAN
     assert out_file.read_bytes() == GOLDEN_EMPTY.read_bytes()
+
+
+def test_scan_directory_default_pack_v1_clean_repo(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code = main(["scan", "--path", str(CLEAN_FIXTURE)])
+    captured = capsys.readouterr()
+
+    assert code == EXIT_CLEAN
+    assert captured.err == ""
+    assert "\r\n" not in captured.out
+    parsed = strict_json_loads(captured.out)
+    assert validate_envelope(parsed) == []
+    assert parsed["pack"] == {"name": "pack-v1", "version": "1.0.0"}
+    assert parsed["findings"] == []
 
 
 def test_scan_directory_repeated_runs_byte_identical(tmp_path: Path) -> None:
@@ -177,7 +192,7 @@ def test_scan_stdin_clean_and_finding_modes(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setattr("sys.stdin", io.StringIO("nothing interesting here\n"))
-    code_clean = main(["scan", "--stdin"])
+    code_clean = main(["scan", "--stdin", "--rules", str(EMPTY_PACK)])
     out_clean = capsys.readouterr()
     assert code_clean == EXIT_CLEAN
     assert out_clean.out == GOLDEN_EMPTY.read_text(encoding="utf-8")

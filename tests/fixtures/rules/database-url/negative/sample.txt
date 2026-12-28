@@ -1,0 +1,5 @@
+# Must not match database-url: missing credentials, empty password, or HTTP URL
+no_creds = "postgres://db.example.invalid:5432/appdb"
+user_only = "postgres://demo_user@db.example.invalid:5432/appdb"
+empty_pass = "postgres://demo_user:@db.example.invalid:5432/appdb"
+web_url = "https://user:pass@example.invalid/docs"

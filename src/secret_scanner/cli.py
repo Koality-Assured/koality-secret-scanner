@@ -23,7 +23,7 @@ from secret_scanner.envelope import (
 )
 from secret_scanner.rules_loader import (
     RulePackError,
-    default_empty_pack_path,
+    default_pack_v1_path,
     load_rule_pack,
 )
 
@@ -96,7 +96,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--rules",
         dest="rules_path",
         default=None,
-        help="Path to rule pack directory or TOML file (defaults to bundled empty-pack).",
+        help="Path to rule pack directory or TOML file (defaults to bundled pack-v1).",
     )
     scan_parser.add_argument(
         "--out",
@@ -135,7 +135,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         pack_path = (
             Path(args.rules_path)
             if args.rules_path is not None
-            else default_empty_pack_path()
+            else default_pack_v1_path()
         )
         pack = load_rule_pack(pack_path)
     except RulePackError as exc:

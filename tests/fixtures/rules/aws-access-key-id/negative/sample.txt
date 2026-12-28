@@ -1,0 +1,4 @@
+# Must not match aws-access-key-id: too short, lowercase, or missing word boundary
+short_id = "AKIA12345"
+lower_id = "akiaiosfodnn7example"
+prefixed = "MYAKIAIOSFODNN7EXAMPLE"

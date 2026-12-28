@@ -1,0 +1,3 @@
+# Must not match slack-token: short segments
+slack_short = "xoxb-123-456-short"
+slack_note = "prefix xoxb-not-digits-at-all"

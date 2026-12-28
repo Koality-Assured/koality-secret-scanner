@@ -1,0 +1,5 @@
+# Synthetic database connection URLs with placeholder credentials (not real)
+postgres://demo_user:demo_pass_placeholder@db.example.invalid:5432/appdb
+mysql://demo_user:demo_pass_placeholder@db.example.invalid:3306/appdb
+mongodb+srv://demo_user:demo_pass_placeholder@cluster.example.invalid/appdb
+redis://demo_user:demo_pass_placeholder@cache.example.invalid:6379/0

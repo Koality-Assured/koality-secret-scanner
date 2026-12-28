@@ -1,0 +1,2 @@
+# Synthetic placeholder OpenAI API key for rule-pack testing (not real)
+sk-proj-SYNTHETIC000000000000000000000000TEST

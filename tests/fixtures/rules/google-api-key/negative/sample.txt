@@ -1,0 +1,3 @@
+# Must not match google-api-key: wrong length and missing word boundary
+short_key = "AIzaSyTooShort12345"
+prefixed = "MYAIzaSySYNTHETIC000000000000000000000000"

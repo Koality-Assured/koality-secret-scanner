@@ -1,0 +1,3 @@
+# Must not match jwt-token: 2-part unsigned string and short token
+two_part = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJzeW50aGV0aWMifQ"
+prose = "JWT payloads often start with eyJ when base64url encoded."

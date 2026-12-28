@@ -1,0 +1,2 @@
+# Synthetic placeholder Anthropic API key for rule-pack testing (not real)
+sk-ant-api03-SYNTHETIC0000000000000000000000TEST

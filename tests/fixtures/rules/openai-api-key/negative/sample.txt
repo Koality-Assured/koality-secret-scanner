@@ -1,0 +1,4 @@
+# Must not match openai-api-key: too short and Anthropic prefix
+short_token = "sk-short123"
+anthropic_ref = "sk-ant-api03-SYNTHETIC0000000000000000000000TEST"
+word = "task-0000000000000000000000000000"

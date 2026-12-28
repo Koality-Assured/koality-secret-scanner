@@ -1,0 +1,2 @@
+# Synthetic placeholder Google / Gemini API key (not real, 39 chars total)
+AIzaSySYNTHETIC000000000000000000000000

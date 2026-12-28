@@ -1,0 +1,3 @@
+# Must not match github-token: short placeholders
+classic_short = "ghp_short12345"
+pat_short = "github_pat_placeholder_not_a_token"
