@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Sequence
 
@@ -30,6 +30,21 @@ from secret_scanner.rules_loader import RulePackError, load_rule_pack  # noqa: E
 
 DEFAULT_FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures" / "rules"
 MAX_REDOS_PROBE_SECONDS = 0.25
+REDOS_SUBPROCESS_TIMEOUT_SECONDS = 2.0
+
+_REDOS_PROBE_WORKER = (
+    "import json, re, sys, time\n"
+    "payload = json.loads(sys.stdin.read())\n"
+    "pat = re.compile(payload['pattern'])\n"
+    "worst = 0.0\n"
+    "for probe in payload['probes']:\n"
+    "    t0 = time.perf_counter()\n"
+    "    list(pat.finditer(probe))\n"
+    "    dt = time.perf_counter() - t0\n"
+    "    if dt > worst:\n"
+    "        worst = dt\n"
+    "print(f'{worst:.6f}')\n"
+)
 
 
 def _parse_quantifier_end(pattern: str, index: int) -> tuple[int, bool] | None:
@@ -103,8 +118,25 @@ def has_nested_quantifier(pattern: str) -> bool:
             i += 1
             continue
         if ch == "(":
-            # Skip inline group prefix flags like `(?:`, `(?!`, `(?=`, `(?i)` etc.
+            # Skip inline group prefix flags like `(?:`, `(?!`, `(?=`, `(?P<name>`, `(?i)` etc.
             if i + 1 < n and pattern[i + 1] == "?":
+                if i + 2 < n and pattern[i + 2] == "P":
+                    if i + 3 < n and pattern[i + 3] == "<":
+                        close_gt = pattern.find(">", i + 4)
+                        if close_gt != -1:
+                            stack.append(False)
+                            i = close_gt + 1
+                            continue
+                    if i + 3 < n and pattern[i + 3] == "=":
+                        close_paren = pattern.find(")", i + 4)
+                        if close_paren != -1:
+                            i = close_paren + 1
+                            continue
+                if i + 2 < n and pattern[i + 2] == "#":
+                    close_paren = pattern.find(")", i + 3)
+                    if close_paren != -1:
+                        i = close_paren + 1
+                        continue
                 if i + 2 < n and pattern[i + 2] in (":", "=", "!", ">"):
                     stack.append(False)
                     i += 3
@@ -159,24 +191,41 @@ def has_nested_quantifier(pattern: str) -> bool:
     return False
 
 
-def _probe_redos_timing(rule: Rule) -> float:
-    """Run a quick pathological-input timing check and return worst duration in seconds."""
+def _probe_redos_timing(
+    rule: Rule,
+    *,
+    timeout_seconds: float = REDOS_SUBPROCESS_TIMEOUT_SECONDS,
+) -> tuple[float, bool]:
+    """Run pathological-input probes in an isolated subprocess with a hard kill timeout.
+
+    Returns `(elapsed_seconds, timed_out)`.
+    """
     prefix = rule.keywords[0] if rule.keywords else "a"
     probes = [
+        ("a" * 35) + "!",
         prefix + ("a" * 64) + "!",
         prefix + ("0" * 64) + "!",
         prefix + ("A" * 32) + ("-" * 32) + "!",
         prefix + ("a:a" * 24) + "!",
         prefix + (" " * 64) + "!",
     ]
-    worst = 0.0
-    for probe in probes:
-        start = time.perf_counter()
-        list(rule.pattern.finditer(probe))
-        elapsed = time.perf_counter() - start
-        if elapsed > worst:
-            worst = elapsed
-    return worst
+    payload = json.dumps({"pattern": rule.pattern.pattern, "probes": probes})
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", _REDOS_PROBE_WORKER],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return timeout_seconds, True
+
+    if proc.returncode != 0:
+        stderr_msg = proc.stderr.strip() or f"exit code {proc.returncode}"
+        raise RuntimeError(f"ReDoS probe worker failed for {rule.id}: {stderr_msg}")
+    return float(proc.stdout.strip()), False
 
 
 def _iter_fixture_files(directory: Path) -> list[Path]:
@@ -228,12 +277,21 @@ def lint_pack(pack_path: Path, fixtures_dir: Path) -> list[str]:
                 f"{rule.id}: regex contains nested variable quantifiers (ReDoS risk)"
             )
 
-        worst = _probe_redos_timing(rule)
-        if worst > MAX_REDOS_PROBE_SECONDS:
-            errors.append(
-                f"{rule.id}: regex probe exceeded {MAX_REDOS_PROBE_SECONDS:.2f}s "
-                f"({worst:.3f}s)"
-            )
+        try:
+            worst, timed_out = _probe_redos_timing(rule)
+        except (RuntimeError, ValueError) as exc:
+            errors.append(f"{rule.id}: regex timing probe failed ({exc})")
+        else:
+            if timed_out:
+                errors.append(
+                    f"{rule.id}: regex timing probe timed out after "
+                    f"{REDOS_SUBPROCESS_TIMEOUT_SECONDS:.2f}s (ReDoS risk)"
+                )
+            elif worst > MAX_REDOS_PROBE_SECONDS:
+                errors.append(
+                    f"{rule.id}: regex probe exceeded {MAX_REDOS_PROBE_SECONDS:.2f}s "
+                    f"({worst:.3f}s)"
+                )
 
         single_pack = RulePack(
             name=pack.name,

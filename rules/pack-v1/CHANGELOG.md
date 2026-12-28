@@ -22,7 +22,7 @@ Initial release of provider rule pack v1 (Slice 1).
 
 ### Notes
 
-- All rules use keyword prefilters and linear-time regular expressions without nested unbounded quantifiers.
+- All rules use keyword prefilters and avoid nested unbounded quantifiers (checked via static nested-quantifier heuristic and bounded timing probe).
 - Rule descriptions never echo matched secret bytes.
 - Shannon entropy scoring, stopwords, and inline allow annotations are scheduled for Slice 2.
 - Every rule is verified with synthetic positive and negative fixtures via `python scripts/lint_rules.py rules/pack-v1`.

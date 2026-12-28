@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
 import pytest
 
 from secret_scanner.cli import EXIT_FINDINGS, main
+from secret_scanner.detector import RulePackDetector
 from secret_scanner.envelope import strict_json_loads, validate_envelope
+from secret_scanner.models import Rule, RulePack, ScanTarget
 from secret_scanner.rules_loader import default_pack_v1_path, load_rule_pack
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -81,10 +84,69 @@ def test_lint_rules_detects_nested_quantifiers() -> None:
     assert lint_rules.has_nested_quantifier(r"(?:foo|a*)+") is True
     assert lint_rules.has_nested_quantifier(r"((a{2,}))+") is True
     assert lint_rules.has_nested_quantifier(r"(?:a+)*") is True
+    # Named capturing groups and backreferences.
+    assert lint_rules.has_nested_quantifier(r"(?P<name>a+)+") is True
+    assert lint_rules.has_nested_quantifier(r"(?P<outer>(?P<inner>a+))+") is True
+    assert lint_rules.has_nested_quantifier(r"(?P<name>abc)+") is False
+    assert lint_rules.has_nested_quantifier(r"(?P<name>a+)(?P=name)") is False
+    # Inline flag scoped alternation inside negative lookahead.
+    assert lint_rules.has_nested_quantifier(r"(?!(?i:ant-))") is False
 
     pack = load_rule_pack(default_pack_v1_path())
     for rule in pack.rules:
         assert lint_rules.has_nested_quantifier(rule.pattern.pattern) is False, rule.id
+
+
+def test_lint_rules_timing_probe_hard_kills_exponential_regex() -> None:
+    lint_rules = _load_lint_module()
+    # Alternation overlap defeats static nested-quantifier heuristic.
+    assert lint_rules.has_nested_quantifier(r"^(a|aa)+$") is False
+    exp_rule = Rule(
+        id="exp-alt",
+        severity="low",
+        confidence="low",
+        pattern=re.compile(r"^(a|aa)+$"),
+        description="Synthetic exponential alternation test rule.",
+        secret_group=0,
+        keywords=("a",),
+    )
+    _, timed_out = lint_rules._probe_redos_timing(exp_rule, timeout_seconds=0.5)
+    assert timed_out is True
+
+
+def test_pack_v1_review_reconciliation_edge_cases() -> None:
+    pack = load_rule_pack(default_pack_v1_path())
+    rules_by_id = {r.id: r for r in pack.rules}
+
+    def _matches(rule_id: str, content: str) -> list[str]:
+        single = RulePack(
+            name=pack.name,
+            version=pack.version,
+            schema_version=pack.schema_version,
+            rules=(rules_by_id[rule_id],),
+        )
+        return [
+            m.evidence
+            for m in RulePackDetector(single).scan_target(
+                ScanTarget(path="edge.txt", content=content)
+            )
+        ]
+
+    # PGP private key block header.
+    assert _matches("private-key-header", "-----BEGIN PGP PRIVATE KEY BLOCK-----\n")
+    # Quoted JSON key in generic-api-key.
+    assert _matches(
+        "generic-api-key", '{"api_key": "SYNTH_JSON_VALUE_0123456789"}'
+    ) == ["SYNTH_JSON_VALUE_0123456789"]
+    # Case-insensitive DB scheme and empty username (redis://:pass@host).
+    assert _matches(
+        "database-url", "POSTGRES://demo_user:demo_pass@db.example.invalid:5432/app\n"
+    )
+    assert _matches("database-url", "redis://:demo_pass@cache.example.invalid:6379/0\n")
+    # Case-insensitive Anthropic exclusion in OpenAI rule.
+    assert (
+        _matches("openai-api-key", "sk-ANT-SYNTHETIC0000000000000000000000TEST\n") == []
+    )
 
 
 def test_lint_rules_rejects_nested_quantifier_rule_in_pack(tmp_path: Path) -> None:
