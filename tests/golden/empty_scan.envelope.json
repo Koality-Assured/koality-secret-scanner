@@ -1,0 +1,12 @@
+{
+  "engine": {
+    "name": "koality-secret-scanner",
+    "version": "0.1.0"
+  },
+  "envelope_version": "0",
+  "findings": [],
+  "pack": {
+    "name": "empty-pack",
+    "version": "0.0.0"
+  }
+}
