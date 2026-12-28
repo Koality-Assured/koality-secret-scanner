@@ -1,0 +1,225 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://koality-assured.github.io/koality-findings-normalizer/schemas/findings-envelope-v0.schema.json",
+  "title": "Koality Findings Envelope v0",
+  "description": "Frozen canonical v0 envelope schema for normalized deterministic security scanner findings. Additive tool-specific fields are permitted only under the reserved ^ext_[a-z0-9]+_[a-z0-9_]+$ pattern and are excluded from finding_id hashing.",
+  "type": "object",
+  "required": [
+    "envelope_version",
+    "engine",
+    "pack",
+    "findings"
+  ],
+  "properties": {
+    "envelope_version": {
+      "const": "0"
+    },
+    "engine": {
+      "$ref": "#/$defs/component_version"
+    },
+    "pack": {
+      "$ref": "#/$defs/component_version"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    }
+  },
+  "patternProperties": {
+    "^ext_[a-z0-9]+_[a-z0-9_]+$": {}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "component_version": {
+      "type": "object",
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "location": {
+      "type": "object",
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "start_line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "start_column": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "purl": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "minLength": 1
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "scanner": {
+      "type": "object",
+      "required": [
+        "name",
+        "version",
+        "output_dialect",
+        "dialect_version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "output_dialect": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dialect_version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "rfc3339_utc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z$"
+    },
+    "timestamps": {
+      "type": "object",
+      "required": [
+        "ingested_at"
+      ],
+      "properties": {
+        "scan_time": {
+          "$ref": "#/$defs/rfc3339_utc"
+        },
+        "ingested_at": {
+          "$ref": "#/$defs/rfc3339_utc"
+        }
+      },
+      "additionalProperties": false
+    },
+    "finding": {
+      "type": "object",
+      "required": [
+        "envelope_version",
+        "finding_id",
+        "rule_id",
+        "rule_version",
+        "severity",
+        "location",
+        "evidence_hash",
+        "confidence",
+        "scanner",
+        "timestamps"
+      ],
+      "properties": {
+        "envelope_version": {
+          "const": "0"
+        },
+        "finding_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "rule_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rule_version": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low",
+            "info"
+          ]
+        },
+        "location": {
+          "$ref": "#/$defs/location"
+        },
+        "evidence_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "confidence": {
+          "type": "string",
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "scanner": {
+          "$ref": "#/$defs/scanner"
+        },
+        "timestamps": {
+          "$ref": "#/$defs/timestamps"
+        },
+        "message": {
+          "type": "string"
+        },
+        "severity_raw": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "patternProperties": {
+        "^ext_[a-z0-9]+_[a-z0-9_]+$": {}
+      },
+      "additionalProperties": false
+    }
+  }
+}

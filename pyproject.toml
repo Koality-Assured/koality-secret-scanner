@@ -1,0 +1,69 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "koality-secret-scanner"
+dynamic = ["version"]
+description = "Deterministic offline secret scanner with CI baseline semantics."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+    { name = "Koality-Assured" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "jsonschema>=4.23,<5",
+]
+
+[project.urls]
+Homepage = "https://github.com/Koality-Assured/koality-secret-scanner"
+Repository = "https://github.com/Koality-Assured/koality-secret-scanner"
+Issues = "https://github.com/Koality-Assured/koality-secret-scanner/issues"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.11",
+    "pip-audit>=2.7",
+]
+
+[project.scripts]
+koality-secret-scanner = "secret_scanner.cli:main"
+
+[tool.hatch.version]
+path = "src/secret_scanner/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/secret_scanner"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"schemas/findings-envelope-v0.schema.json" = "secret_scanner/schemas/findings-envelope-v0.schema.json"
+"rules/empty-pack/pack.toml" = "secret_scanner/rules/empty-pack/pack.toml"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/schemas",
+    "/rules",
+    "/tests",
+    "/README.md",
+    "/LICENSE",
+    "/pyproject.toml",
+]
+
+[tool.setuptools]
+packages = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "--tb=short"
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]
