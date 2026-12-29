@@ -1,0 +1,15 @@
+{
+  "description": "Single-pass and double-encoded synthetic canary fixtures (base64 and URL percent encoding). Segments assembled in memory at test runtime. No real credentials.",
+  "single_base64_lines": [
+    ["encoded_db = \"", "cG9zdGdyZXM6Ly9zdmNfYjY0", "Oks5bVAyeFE3dkw0blI4d1Qz", "QGRiLmV4YW1wbGUuaW52YWxpZDo1NDMyL2FwcA==", "\""]
+  ],
+  "double_base64_lines": [
+    ["double_b64 = \"", "Y0c5emRHZHlaWE02THk5emRt", "TmZZalkwT2tzNWJWQXllRkUz", "ZGt3MGJsSTRkMVF6UUdSaUxt", "VjRZVzF3YkdVdWFXNTJZV3hw", "WkRvMU5ETXlMMkZ3Y0E9PQ==", "\""]
+  ],
+  "single_url_lines": [
+    ["encoded_url = \"", "postgres", "%3A%2F%2F", "svc_url", "%3A", "R7tY2uI9oP4aS6dF", "%40db.example.invalid%3A5432%2Fapp", "\""]
+  ],
+  "double_url_lines": [
+    ["double_url = \"", "postgres", "%253A%252F%252F", "svc_url", "%253A", "R7tY2uI9oP4aS6dF", "%2540db.example.invalid%253A5432%252Fapp", "\""]
+  ]
+}

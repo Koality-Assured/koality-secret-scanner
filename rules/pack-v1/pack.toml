@@ -1,7 +1,8 @@
 schema_version = "0"
 pack_name = "pack-v1"
-pack_version = "1.0.0"
-description = "Provider rule pack v1 (offline deterministic detectors, no entropy gating yet)."
+pack_version = "1.1.0"
+description = "Provider rule pack v1 (offline deterministic detectors with entropy scoring and FP controls)."
+default_entropy_threshold = 0.0
 
 [[rules]]
 id = "openai-api-key"
@@ -75,13 +76,14 @@ keywords = ["sk_live_", "rk_live_"]
 
 [[rules]]
 id = "jwt-token"
-version = "1.0.0"
+version = "1.1.0"
 description = "Possible JSON Web Token (JWT) detected."
 severity = "medium"
 confidence = "medium"
 regex = '\b(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b'
 secret_group = 1
 keywords = ["eyj"]
+entropy_threshold = 3.5
 
 [[rules]]
 id = "private-key-header"
@@ -95,20 +97,43 @@ keywords = ["private key-----", "private key block-----"]
 
 [[rules]]
 id = "database-url"
-version = "1.0.0"
+version = "1.1.0"
 description = "Possible database connection string with embedded credentials detected."
 severity = "high"
 confidence = "high"
 regex = '''(?i)\b((?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?)://[^\s:@/"'<>]*:[^\s:@/"'<>]+@[^\s/"'<>?#]+(?:/[^\s"'<>?#]*)?)'''
 secret_group = 1
 keywords = ["postgres://", "postgresql://", "mysql://", "mongodb://", "mongodb+srv://", "redis://", "rediss://"]
+stopwords = ["changeme", "your_password", "your-password", "replace_me", "replaceme", "xxxxxxxx"]
 
 [[rules]]
 id = "generic-api-key"
-version = "1.0.0"
+version = "1.1.0"
 description = "Possible keyword-prefixed API key or token assignment detected."
 severity = "medium"
 confidence = "low"
 regex = '''(?i)(?:api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)["']?\s*[:=]\s*["']?([A-Za-z0-9._~+/=-]{20,})["']?'''
 secret_group = 1
 keywords = ["api_key", "api-key", "apikey", "secret_key", "secret-key", "secretkey", "access_token", "access-token", "accesstoken", "auth_token", "auth-token", "authtoken", "client_secret", "client-secret", "clientsecret"]
+entropy_threshold = 3.5
+stopwords = [
+    "placeholder",
+    "changeme",
+    "replace_me",
+    "replaceme",
+    "your_api_key",
+    "your-api-key",
+    "your_secret",
+    "your-secret",
+    "your_token",
+    "your-token",
+    "your_client_secret",
+    "your-client-secret",
+    "redacted",
+    "example",
+    "dummy",
+    "xxxxxxxx",
+    "00000000",
+    "aaaaaaaa",
+    "ffffffff",
+]

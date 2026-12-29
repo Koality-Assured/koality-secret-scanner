@@ -1,0 +1,14 @@
+version = 1
+requires-python = ">=3.11"
+
+[[package]]
+name = "jsonschema"
+version = "4.23.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/jsonschema-4.23.0.tar.gz", hash = "sha256:d71497fef26351a332653377be5919b82a31c95079e88d3a51b898d4b71a2f82" }
+
+[[package]]
+name = "pytest"
+version = "9.1.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/pytest-9.1.1.tar.gz", hash = "sha256:4a9c6e2f8b01d5c7a3e9f1b2d4c6e8a0f2b4d6c8e0a2b4d6c8e0f2a4b6c8d0e2" }

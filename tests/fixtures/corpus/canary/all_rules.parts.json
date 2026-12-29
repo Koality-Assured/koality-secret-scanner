@@ -1,0 +1,29 @@
+{
+  "description": "Synthetic high-entropy canary corpus covering all 11 pack-v1 rules. Segments are assembled in memory at test runtime so provider-prefix shapes never trip GitHub Push Protection. No real credentials.",
+  "expected_rules": {
+    "openai-api-key": 1,
+    "anthropic-api-key": 1,
+    "google-api-key": 1,
+    "aws-access-key-id": 1,
+    "github-token": 1,
+    "slack-token": 1,
+    "stripe-api-key": 1,
+    "jwt-token": 1,
+    "private-key-header": 1,
+    "database-url": 1,
+    "generic-api-key": 1
+  },
+  "lines": [
+    ["OPENAI_KEY=", "sk-", "proj-", "K9mP2xQ7vL4nR8wT3yB6cF1hJ5dG0sZ8"],
+    ["ANTHROPIC_KEY=", "sk-", "ant-", "api03-", "R7tY2uI9oP4aS6dF1gH8jK3lZ5xC0vB2"],
+    ["GEMINI_KEY=", "AI", "za", "SyK9mP2xQ7vL4nR8wT3yB6cF1hJ5dG0sZ8A"],
+    ["AWS_ID=", "AK", "IA", "K9MP2XQ7VL4NR8WT"],
+    ["GH_TOK=", "gh", "p_", "K9mP2xQ7vL4nR8wT3yB6cF1hJ5dG0sZ8A4eW"],
+    ["SLACK_TOK=", "xox", "b-", "123456789012", "-", "987654321098", "-", "K9mP2xQ7vL4nR8wT3yB6cF1h"],
+    ["STRIPE_KEY=", "sk_", "live_", "K9mP2xQ7vL4nR8wT3yB6cF1hJ5dG"],
+    ["JWT_TOK=", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", ".", "eyJzdWIiOiJzeW50aC1jYW5hcnkiLCJpYXQiOjE3MDAwMDAwMDB9", ".", "K9mP2xQ7vL4nR8wT3yB6cF1hJ5dG0sZ8"],
+    ["-----BEGIN ", "EC ", "PRIVATE ", "KEY-----"],
+    ["DB_URL=", "postgres://", "svc_canary", ":", "W4qA9sZ2xE7dC1rF6vT", "@db.example.invalid:5432/canary"],
+    ["api_key = \"", "Q4wE9rT2yU7iO1pA6sD3fG8hJ5kL0zX8", "\""]
+  ]
+}

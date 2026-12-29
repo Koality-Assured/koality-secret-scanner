@@ -113,7 +113,7 @@ def test_scan_directory_default_pack_v1_clean_repo(
     assert "\r\n" not in captured.out
     parsed = strict_json_loads(captured.out)
     assert validate_envelope(parsed) == []
-    assert parsed["pack"] == {"name": "pack-v1", "version": "1.0.0"}
+    assert parsed["pack"] == {"name": "pack-v1", "version": "1.1.0"}
     assert parsed["findings"] == []
 
 

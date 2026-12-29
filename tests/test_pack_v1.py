@@ -221,7 +221,7 @@ def test_demo_repo_scan_default_and_explicit_pack_v1(
 
     parsed = strict_json_loads(captured_default.out)
     assert validate_envelope(parsed) == []
-    assert parsed["pack"] == {"name": "pack-v1", "version": "1.0.0"}
+    assert parsed["pack"] == {"name": "pack-v1", "version": "1.1.0"}
 
     found_rules = {f["rule_id"] for f in parsed["findings"]}
     assert found_rules == {"aws-access-key-id", "database-url", "jwt-token"}

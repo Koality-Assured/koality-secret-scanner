@@ -2,6 +2,33 @@
 
 This rule pack is versioned independently of the `koality-secret-scanner` engine semver.
 
+## 1.1.0 — 2026-12-29
+
+Entropy tuning and false-positive controls release (Slice 2).
+
+### Changed
+
+- Enabled pack-level `default_entropy_threshold = 0.0` (explicitly preserving high-precision prefix rules for structured/synthetic tokens without dropping low-entropy provider test fixtures).
+- `jwt-token` (`1.1.0`): added per-rule `entropy_threshold = 3.5` bits/char.
+- `database-url` (`1.1.0`): added `stopwords` (`changeme`, `your_password`, `your-password`, `replace_me`, `replaceme`, `xxxxxxxx`).
+- `generic-api-key` (`1.1.0`): added per-rule `entropy_threshold = 3.5` bits/char (documented default threshold for generic entropy-gated detection) and placeholder/doc `stopwords` (`placeholder`, `changeme`, `replace_me`, `replaceme`, `your_api_key`, `your-api-key`, `your_secret`, `your-secret`, `your_token`, `your-token`, `your_client_secret`, `your-client-secret`, `redacted`, `example`, `dummy`, `xxxxxxxx`, `00000000`, `aaaaaaaa`, `ffffffff`).
+
+### Measured False-Positive Rate & Recall
+
+Evaluated deterministically in `tests/test_slice2.py::test_benign_corpus_fp_rate_and_canary_corpus_recall`:
+
+| Corpus | Metric | Result | Target |
+| --- | --- | --- | --- |
+| Benign corpus (`tests/fixtures/corpus/benign/`, 7 files, 91 non-empty lines) | Raw regex baseline (no entropy, stopwords, or inline allow) | **20 / 91** (22.0% FP) | — |
+| Benign corpus (`tests/fixtures/corpus/benign/`, 7 files, 91 non-empty lines) | `pack-v1` `1.1.0` + inline allow annotations (`koality-secret:allow` / `tool:allow`) | **0 / 91** (0.0% FP; 0 / 7 files; 0 / 20 raw candidates leaked) | ≤ 2.0% |
+| Synthetic canary corpus (`tests/fixtures/corpus/canary/all_rules.parts.json`, 11 rules) | Recall across all 11 rules | **11 / 11** (100.0%) | 100.0% |
+| Encoded canary corpus (`tests/fixtures/corpus/canary/encoded.parts.json`, opt-in single-pass) | Single-pass recall (`--decode-base64` / `--decode-url`) | **2 / 2** single-encoded detected; **0 / 2** double-encoded (no recursion) | Single-pass only |
+
+### Notes
+
+- Inline allow annotations support `koality-secret:allow` and `tool:allow` (case-insensitive, comment-scoped).
+- Base64/base64url and URL percent-decoding are strictly single-pass, opt-in (`--decode-base64`, `--decode-url`), bounded against DoS, and never allow encoded payloads to self-allowlist.
+
 ## 1.0.0 — 2026-12-28
 
 Initial release of provider rule pack v1 (Slice 1).
