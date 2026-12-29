@@ -92,29 +92,25 @@ def validate_fs_path_arg(raw_path: str | Path, *, label: str = "path") -> Path:
     return Path(text)
 
 
-def check_no_link_or_junction_components(
-    path: Path,
-    *,
-    label: str = "path",
-    include_leaf: bool = True,
-) -> None:
-    """Walk non-collapsed path prefixes from root and reject any link/junction.
-
-    Relative paths are anchored to `os.getcwd()` without lexically collapsing
-    `..` segments so paths like `junc_dir/../outside.json` are caught at
-    `junc_dir` before traversal.
-    """
+def _anchor_path_parts(path: Path) -> tuple[str, ...]:
+    """Anchor relative or Windows root-relative paths to cwd without collapsing `..`."""
     if os.name == "nt" and path.root and not path.drive:
         cwd_anchor = Path(os.getcwd()).drive + path.root
-        raw_parts = (cwd_anchor,) + path.parts[1:]
-    elif not path.is_absolute():
-        raw_parts = Path(os.getcwd()).parts + path.parts
-    else:
-        raw_parts = path.parts
+        return (cwd_anchor,) + path.parts[1:]
+    if not path.is_absolute():
+        return Path(os.getcwd()).parts + path.parts
+    return path.parts
 
+
+def _walk_path_prefixes_no_links(
+    raw_parts: tuple[str, ...],
+    *,
+    label: str,
+    include_leaf: bool,
+) -> None:
+    """Walk path component prefixes and raise ScanError on any link or reparse point."""
     if not raw_parts:
         return
-
     limit = len(raw_parts) if include_leaf else len(raw_parts) - 1
     current = Path(raw_parts[0])
     for part in raw_parts[1:limit]:
@@ -124,8 +120,6 @@ def check_no_link_or_junction_components(
         try:
             st = os.lstat(current)
         except FileNotFoundError:
-            if part == "..":
-                continue
             break
         except OSError as exc:
             raise ScanError(f"Failed to inspect {label} '{current}': {exc}") from exc
@@ -133,6 +127,33 @@ def check_no_link_or_junction_components(
         if _is_link_or_junction_stat(current, st):
             raise ScanError(
                 f"Refusing to traverse symlink or reparse point for {label}: {current}"
+            )
+
+
+def check_no_link_or_junction_components(
+    path: Path,
+    *,
+    label: str = "path",
+    include_leaf: bool = True,
+) -> None:
+    """Walk non-collapsed and lexically normalized prefixes to reject links/junctions.
+
+    The non-collapsed pass catches paths like `junc_dir/../outside.json` at
+    `junc_dir` before `..` traverses back out. The `os.path.normpath` pass
+    catches Win32-style lexical collapsing such as `no_such_dir/../junc_dir/file`
+    or `a/b/../../junc_dir/file` where an earlier missing directory would
+    otherwise terminate the non-collapsed walk early.
+    """
+    raw_parts = _anchor_path_parts(path)
+    _walk_path_prefixes_no_links(raw_parts, label=label, include_leaf=include_leaf)
+
+    if ".." in raw_parts or "." in raw_parts:
+        anchored_path = Path(raw_parts[0]).joinpath(*raw_parts[1:])
+        norm_path = Path(os.path.normpath(os.fspath(anchored_path)))
+        norm_parts = _anchor_path_parts(norm_path)
+        if norm_parts != raw_parts:
+            _walk_path_prefixes_no_links(
+                norm_parts, label=label, include_leaf=include_leaf
             )
 
 

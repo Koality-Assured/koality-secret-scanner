@@ -909,6 +909,12 @@ def test_ancestor_symlink_and_junction_blocked_for_read_and_write(
         with pytest.raises(BaselineError, match="symlink or reparse point"):
             load_baseline(sym_dir / ".." / "outside" / "baseline.json")
         with pytest.raises(BaselineError, match="symlink or reparse point"):
+            load_baseline(tmp_path / "no_such_dir" / ".." / "sym_dir" / "baseline.json")
+        with pytest.raises(BaselineError, match="symlink or reparse point"):
+            safe_write_file_atomic(
+                tmp_path / "a" / "b" / ".." / ".." / "sym_dir" / "new.json", empty_text
+            )
+        with pytest.raises(BaselineError, match="symlink or reparse point"):
             safe_write_file_atomic(sym_dir / "new.json", empty_text)
         with pytest.raises(BaselineError, match="symlink or reparse point"):
             safe_write_file_atomic(sym_dir / "new_sub" / "nested.json", empty_text)
@@ -937,6 +943,44 @@ def test_ancestor_symlink_and_junction_blocked_for_read_and_write(
                     load_baseline(junc_dir / "baseline.json")
                 with pytest.raises(BaselineError, match="symlink or reparse point"):
                     load_baseline(junc_dir / ".." / "outside" / "baseline.json")
+                # R2-1: Win32 lexical collapsing of nonexistent/../junc_dir and a/b/../../junc_dir.
+                with pytest.raises(BaselineError, match="symlink or reparse point"):
+                    load_baseline(
+                        tmp_path / "no_such_dir" / ".." / "junc_dir" / "baseline.json"
+                    )
+                with pytest.raises(BaselineError, match="symlink or reparse point"):
+                    safe_write_file_atomic(
+                        tmp_path / "no_such_dir" / ".." / "junc_dir" / "baseline.json",
+                        "{}\n",
+                    )
+                with pytest.raises(BaselineError, match="symlink or reparse point"):
+                    safe_write_file_atomic(
+                        tmp_path / "no_such_dir" / ".." / "junc_dir" / "created.json",
+                        "{}\n",
+                    )
+                with pytest.raises(BaselineError, match="symlink or reparse point"):
+                    load_baseline(
+                        tmp_path
+                        / "a"
+                        / "b"
+                        / ".."
+                        / ".."
+                        / "junc_dir"
+                        / "baseline.json"
+                    )
+                with pytest.raises(BaselineError, match="symlink or reparse point"):
+                    safe_write_file_atomic(
+                        tmp_path
+                        / "a"
+                        / "b"
+                        / ".."
+                        / ".."
+                        / "junc_dir"
+                        / "created2.json",
+                        "{}\n",
+                    )
+                assert not (outside / "created.json").exists()
+                assert not (outside / "created2.json").exists()
                 with pytest.raises(BaselineError, match="symlink or reparse point"):
                     safe_write_file_atomic(junc_dir / "baseline.json", "{}\n")
                 with pytest.raises(BaselineError, match="symlink or reparse point"):
