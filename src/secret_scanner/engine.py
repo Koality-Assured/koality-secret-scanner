@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import stat
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -12,6 +13,7 @@ from secret_scanner.models import Detector, RulePack, ScanTarget
 
 DEFAULT_EXCLUDED_DIRS = frozenset({".git"})
 STDIN_SOURCE_NAME = "stdin"
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 class ScanError(Exception):
@@ -54,6 +56,100 @@ def _is_within_root(path: Path, resolved_root: Path) -> bool:
         return path.resolve(strict=False).is_relative_to(resolved_root)
     except (OSError, RuntimeError, ValueError):
         return False
+
+
+def validate_fs_path_arg(raw_path: str | Path, *, label: str = "path") -> Path:
+    """Validate a filesystem path argument before stripping whitespace.
+
+    Rejects control characters (including NUL, CR, LF, tab) and empty/whitespace-only
+    values.
+    """
+    text = os.fspath(raw_path)
+    if not isinstance(text, str):
+        raise ScanError(f"Invalid {label}: expected string path")
+    if _CONTROL_CHAR_RE.search(text):
+        raise ScanError(f"Invalid {label}: contains control character")
+    if not text or not text.strip():
+        raise ScanError(f"Invalid {label}: must not be empty")
+    return Path(text)
+
+
+def safe_read_regular_file_bytes(
+    path: Path | str,
+    *,
+    max_bytes: int,
+    label: str = "file",
+) -> bytes:
+    """Safely read a regular file using a single descriptor, fstat, and size cap.
+
+    Rejects symlinks, Windows NTFS junctions/reparse points, non-regular files
+    (directories, FIFOs, devices), concurrent symlink/inode swaps, and files
+    exceeding `max_bytes`.
+    """
+    if max_bytes < 0:
+        raise ScanError(f"Invalid max_bytes bound: {max_bytes}")
+    target = validate_fs_path_arg(path, label=label)
+    try:
+        lstat_info = os.lstat(target)
+    except OSError as exc:
+        raise ScanError(f"Failed to access {label} '{target}': {exc}") from exc
+
+    if _is_link_or_junction(target):
+        raise ScanError(
+            f"Refusing to read symlink or reparse point for {label}: {target}"
+        )
+    if not stat.S_ISREG(lstat_info.st_mode):
+        raise ScanError(f"{label} is not a regular file: {target}")
+
+    flags = os.O_RDONLY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    if hasattr(os, "O_NONBLOCK"):
+        flags |= os.O_NONBLOCK
+
+    try:
+        fd = os.open(target, flags)
+    except OSError as exc:
+        raise ScanError(f"Failed to open {label} '{target}': {exc}") from exc
+
+    try:
+        fstat_info = os.fstat(fd)
+        reparse_attr = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        f_attrs = getattr(fstat_info, "st_file_attributes", 0)
+        if reparse_attr and (f_attrs & reparse_attr):
+            raise ScanError(f"Refusing to read reparse point for {label}: {target}")
+        if not stat.S_ISREG(fstat_info.st_mode):
+            raise ScanError(f"{label} is not a regular file: {target}")
+        if lstat_info.st_ino != 0 and (
+            fstat_info.st_dev != lstat_info.st_dev
+            or fstat_info.st_ino != lstat_info.st_ino
+        ):
+            raise ScanError(f"{label} changed during open: {target}")
+        if fstat_info.st_size > max_bytes:
+            raise ScanError(
+                f"{label} exceeds maximum size ({max_bytes} bytes): {target}"
+            )
+
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = fh.read(min(65536, max_bytes - total + 1))
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ScanError(
+                        f"{label} exceeds maximum size ({max_bytes} bytes): {target}"
+                    )
+                chunks.append(chunk)
+            return b"".join(chunks)
+    except OSError as exc:
+        raise ScanError(f"Failed to read {label} '{target}': {exc}") from exc
+    finally:
+        os.close(fd)
 
 
 def iter_directory_targets(
