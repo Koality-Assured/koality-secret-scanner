@@ -9,6 +9,10 @@ from typing import Literal, Protocol
 Severity = Literal["critical", "high", "medium", "low", "info"]
 Confidence = Literal["high", "medium", "low"]
 
+# Documented default Shannon entropy threshold (bits per code point) for generic detection.
+DEFAULT_ENTROPY_THRESHOLD = 3.5
+MAX_ENTROPY_THRESHOLD = 8.0
+
 
 @dataclass(frozen=True)
 class Rule:
@@ -22,6 +26,9 @@ class Rule:
     description: str = ""
     secret_group: int = 0
     keywords: tuple[str, ...] = field(default_factory=tuple)
+    entropy_threshold: float | None = None
+    stopwords: tuple[str, ...] = field(default_factory=tuple)
+    stopword_group: int | None = None
 
 
 @dataclass(frozen=True)
@@ -32,6 +39,7 @@ class RulePack:
     version: str
     schema_version: str
     description: str = ""
+    default_entropy_threshold: float | None = None
     rules: tuple[Rule, ...] = field(default_factory=tuple)
 
 

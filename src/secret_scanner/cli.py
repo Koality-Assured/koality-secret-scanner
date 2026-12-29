@@ -114,6 +114,26 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     scan_parser.add_argument(
+        "--decode-base64",
+        dest="decode_base64",
+        action="store_true",
+        default=False,
+        help=(
+            "Inspect single-pass decoded base64/base64url candidate tokens "
+            "(bounded size, no recursion)."
+        ),
+    )
+    scan_parser.add_argument(
+        "--decode-url",
+        dest="decode_url",
+        action="store_true",
+        default=False,
+        help=(
+            "Inspect single-pass URL percent-decoded lines "
+            "(bounded size, no recursion)."
+        ),
+    )
+    scan_parser.add_argument(
         "--offline",
         action="store_true",
         default=True,
@@ -142,7 +162,11 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         print(f"error: invalid rule pack: {exc}", file=sys.stderr)
         return EXIT_USAGE_ERROR
 
-    detector = RulePackDetector(pack)
+    detector = RulePackDetector(
+        pack,
+        decode_base64=args.decode_base64,
+        decode_url=args.decode_url,
+    )
 
     try:
         if args.use_stdin:

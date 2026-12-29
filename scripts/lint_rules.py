@@ -298,6 +298,7 @@ def lint_pack(pack_path: Path, fixtures_dir: Path) -> list[str]:
             version=pack.version,
             schema_version=pack.schema_version,
             description=pack.description,
+            default_entropy_threshold=pack.default_entropy_threshold,
             rules=(rule,),
         )
         detector = RulePackDetector(single_pack)

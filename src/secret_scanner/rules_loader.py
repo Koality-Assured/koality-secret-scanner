@@ -3,23 +3,37 @@
 from __future__ import annotations
 
 import importlib.resources
+import math
 import re
 import tomllib
 from pathlib import Path
 from typing import Any, cast
 
-from secret_scanner.models import Confidence, Rule, RulePack, Severity
+from secret_scanner.models import (
+    MAX_ENTROPY_THRESHOLD,
+    Confidence,
+    Rule,
+    RulePack,
+    Severity,
+)
 
 SUPPORTED_PACK_SCHEMA_VERSION = "0"
 VALID_SEVERITIES = ("critical", "high", "medium", "low", "info")
 VALID_CONFIDENCES = ("high", "medium", "low")
 
-_PACK_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
-_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
-_RULE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+_PACK_NAME_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]*\Z")
+_SEMVER_RE = re.compile(r"\A\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\Z")
+_RULE_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]*\Z")
 
 _ALLOWED_TOP_KEYS = frozenset(
-    {"schema_version", "pack_name", "pack_version", "description", "rules"}
+    {
+        "schema_version",
+        "pack_name",
+        "pack_version",
+        "description",
+        "default_entropy_threshold",
+        "rules",
+    }
 )
 _ALLOWED_RULE_KEYS = frozenset(
     {
@@ -31,6 +45,9 @@ _ALLOWED_RULE_KEYS = frozenset(
         "regex",
         "secret_group",
         "keywords",
+        "entropy_threshold",
+        "stopwords",
+        "stopword_group",
     }
 )
 _REQUIRED_RULE_KEYS = frozenset({"id", "severity", "confidence", "regex"})
@@ -92,7 +109,25 @@ def _validate_non_empty_str(value: Any, field_name: str) -> str:
     return value
 
 
-def _validate_rule(raw: Any, index: int) -> Rule:
+def _validate_entropy_threshold(value: Any, field_name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise RulePackError(
+            f"Field '{field_name}' must be a finite number in [0.0, {MAX_ENTROPY_THRESHOLD}]"
+        )
+    result = float(value)
+    if not math.isfinite(result) or result < 0.0 or result > MAX_ENTROPY_THRESHOLD:
+        raise RulePackError(
+            f"Field '{field_name}' must be a finite number in [0.0, {MAX_ENTROPY_THRESHOLD}]"
+        )
+    return 0.0 if result == 0.0 else result
+
+
+def _validate_rule(
+    raw: Any,
+    index: int,
+    *,
+    default_entropy_threshold: float | None = None,
+) -> Rule:
     if not isinstance(raw, dict):
         raise RulePackError(f"rules[{index}] must be a TOML table")
 
@@ -168,6 +203,39 @@ def _validate_rule(raw: Any, index: int) -> Rule:
             )
         keywords = tuple(validated_kw)
 
+    if "entropy_threshold" in raw:
+        entropy_threshold: float | None = _validate_entropy_threshold(
+            raw["entropy_threshold"], f"rules[{index}].entropy_threshold"
+        )
+    else:
+        entropy_threshold = default_entropy_threshold
+
+    stopwords: tuple[str, ...] = ()
+    if "stopwords" in raw:
+        raw_stopwords = raw["stopwords"]
+        if not isinstance(raw_stopwords, list):
+            raise RulePackError(f"rules[{index}].stopwords must be a list of strings")
+        validated_sw: list[str] = []
+        for sw_idx, sw in enumerate(raw_stopwords):
+            validated_sw.append(
+                _validate_non_empty_str(
+                    sw, f"rules[{index}].stopwords[{sw_idx}]"
+                ).lower()
+            )
+        stopwords = tuple(validated_sw)
+
+    stopword_group: int | None = None
+    if "stopword_group" in raw:
+        raw_sw_group = raw["stopword_group"]
+        if isinstance(raw_sw_group, bool) or not isinstance(raw_sw_group, int):
+            raise RulePackError(f"rules[{index}].stopword_group must be an integer")
+        if raw_sw_group < 0 or raw_sw_group > pattern.groups:
+            raise RulePackError(
+                f"rules[{index}].stopword_group ({raw_sw_group}) out of range "
+                f"for pattern with {pattern.groups} capture group(s)"
+            )
+        stopword_group = raw_sw_group
+
     return Rule(
         id=rule_id,
         severity=cast(Severity, severity),
@@ -177,6 +245,9 @@ def _validate_rule(raw: Any, index: int) -> Rule:
         description=description,
         secret_group=secret_group,
         keywords=keywords,
+        entropy_threshold=entropy_threshold,
+        stopwords=stopwords,
+        stopword_group=stopword_group,
     )
 
 
@@ -221,6 +292,12 @@ def validate_pack_data(data: Any) -> RulePack:
             raise RulePackError("Field 'description' must be a string")
         description = data["description"]
 
+    default_entropy_threshold: float | None = None
+    if "default_entropy_threshold" in data:
+        default_entropy_threshold = _validate_entropy_threshold(
+            data["default_entropy_threshold"], "default_entropy_threshold"
+        )
+
     if "rules" not in data:
         raise RulePackError("Missing required field 'rules'")
     raw_rules = data["rules"]
@@ -230,7 +307,11 @@ def validate_pack_data(data: Any) -> RulePack:
     rules: list[Rule] = []
     seen_ids: set[str] = set()
     for idx, raw_rule in enumerate(raw_rules):
-        rule = _validate_rule(raw_rule, idx)
+        rule = _validate_rule(
+            raw_rule,
+            idx,
+            default_entropy_threshold=default_entropy_threshold,
+        )
         if rule.id in seen_ids:
             raise RulePackError(f"Duplicate rule id in pack: {rule.id!r}")
         seen_ids.add(rule.id)
@@ -241,6 +322,7 @@ def validate_pack_data(data: Any) -> RulePack:
         version=pack_version,
         schema_version=schema_version,
         description=description,
+        default_entropy_threshold=default_entropy_threshold,
         rules=tuple(rules),
     )
 

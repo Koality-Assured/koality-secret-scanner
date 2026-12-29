@@ -27,7 +27,7 @@ def test_default_pack_v1_loads_cleanly() -> None:
     pack = load_rule_pack(default_pack_v1_path())
     assert pack.schema_version == "0"
     assert pack.name == "pack-v1"
-    assert pack.version == "1.0.0"
+    assert pack.version == "1.1.0"
     assert len(pack.rules) == 11
     rule_ids = [r.id for r in pack.rules]
     assert len(rule_ids) == len(set(rule_ids))

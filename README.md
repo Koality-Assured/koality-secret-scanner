@@ -20,21 +20,27 @@
 
 ---
 
-## Status: Slice 1 (Provider Rule Pack v1)
+## Status: Slice 2 (Entropy Tuning & False-Positive Controls)
 
-This repository implements **Slices 0 and 1** of `koality-secret-scanner` (the POC bar: scan a fixture tree and fail CI with exit code `1` on planted synthetic findings):
+This repository implements **Slices 0, 1, and 2** of `koality-secret-scanner`:
 
 - **Engine/rules separation**: core scan engine under `src/secret_scanner/` decoupled from versioned rule packs under `rules/`.
 - **Detector interface**: typed `Rule`, `RulePack`, `ScanTarget`, `RawMatch`, and `Detector` protocol in [`src/secret_scanner/models.py`](src/secret_scanner/models.py).
-- **TOML rule-pack loader**: stdlib `tomllib` loader with strict schema validation in [`src/secret_scanner/rules_loader.py`](src/secret_scanner/rules_loader.py).
-- **Bundled `pack-v1` (default)**: versioned independently of the engine at [`rules/pack-v1/pack.toml`](rules/pack-v1/pack.toml) (`pack_version = "1.0.0"`, 11 rules; see [`rules/pack-v1/CHANGELOG.md`](rules/pack-v1/CHANGELOG.md)). The empty v0 pack remains available at [`rules/empty-pack/pack.toml`](rules/empty-pack/pack.toml) via `--rules rules/empty-pack`.
+- **TOML rule-pack loader**: stdlib `tomllib` loader with strict schema validation (`\A...\Z` anchors, finite non-negative entropy thresholds, lowercased stopwords) in [`src/secret_scanner/rules_loader.py`](src/secret_scanner/rules_loader.py).
+- **Bundled `pack-v1` (default)**: versioned independently of the engine at [`rules/pack-v1/pack.toml`](rules/pack-v1/pack.toml) (`pack_version = "1.1.0"`, 11 rules; see [`rules/pack-v1/CHANGELOG.md`](rules/pack-v1/CHANGELOG.md) for measured FP/recall metrics). The empty v0 pack remains available at [`rules/empty-pack/pack.toml`](rules/empty-pack/pack.toml) via `--rules rules/empty-pack`.
+- **Entropy & FP controls** ([`src/secret_scanner/filters.py`](src/secret_scanner/filters.py)):
+  - **Keyword prefilters**: case-insensitive substring gate executed before regex matching.
+  - **Shannon entropy scoring**: per-rule `entropy_threshold` (bits per Unicode code point, `[0.0, 8.0]`) evaluated on the rule's `secret_group` capture, with optional pack-level `default_entropy_threshold` (`0.0` explicitly disables gating on a rule; `-0.0` normalized to `0.0`; documented generic default `DEFAULT_ENTROPY_THRESHOLD = 3.5`).
+  - **Stopwords filtering**: per-rule case-insensitive suppression targeting `stopword_group` (when set, e.g. password-only for `database-url`) or `secret_group`, using ASCII alphanumeric token boundaries for word/phrase stopwords and substring matching for repeated-char fills (`00000000`, `xxxxxxxx`, etc.).
+  - **Inline allow annotations**: ASCII, comment-scoped `koality-secret:allow` and `tool:allow` tokens required as the first token inside real comments outside string literals (case-insensitive, word-bounded; block comments require closing `*/` / `-->`).
+  - **Opt-in single-pass decoding**: `--decode-base64` (base64/base64url) and `--decode-url` (pure-stdlib RFC 3986 percent decoding, zero `urllib` import), bounded in input/output/total bytes and candidate count, with no recursive decoding and no self-allowlisting from decoded payloads.
 - **Rule lint gate**: [`scripts/lint_rules.py`](scripts/lint_rules.py) validates schema, non-empty descriptions, keyword prefilters, nested-quantifier heuristic + bounded timing probe, and mandatory positive/negative synthetic fixtures under `tests/fixtures/rules/<rule_id>/{positive,negative}/` (using documented `*.parts.json` segment assembly for provider shapes that would otherwise trip GitHub Push Protection).
 - **Envelope v0 emission & validation**: validates every output against the vendored canonical schema at [`schemas/findings-envelope-v0.schema.json`](schemas/findings-envelope-v0.schema.json) (`Koality-Assured/koality-findings-normalizer@fb3e585`; see [`schemas/PROVENANCE.md`](schemas/PROVENANCE.md)).
 - **Strict RFC 8259 JSON**: `allow_nan=False`, sorted keys, 2-space indent, raw UTF-8 LF stdout/file output, trailing newline, deterministic SHA-256 `finding_id` / `evidence_hash`, and deterministic `ingested_at` (epoch sentinel `1970-01-01T00:00:00Z` when omitted).
 - **Offline by default**: zero network imports or calls anywhere in the package; no LLM calls.
 - **`koality-secret-scanner` CLI**: supports directory (`--path`, skipping `.git`, symlinks/Windows junctions, out-of-root paths, and NUL-byte binary files) and stdin (`--stdin`, explicit UTF-8 `errors="replace"` decoding and NUL-byte binary skipping) scan modes with documented exit codes (`0`, `1`, `2`).
 
-Entropy tuning, CI baselines, deterministic redaction, SARIF emission, and GHCR/Action packaging are **not implemented yet** — see [Roadmap](#roadmap) below.
+CI baselines, deterministic redaction, SARIF emission, and GHCR/Action packaging are **not implemented yet** — see [Roadmap](#roadmap) below.
 
 ## Install
 
@@ -55,23 +61,23 @@ koality-secret-scanner scan --path tests/fixtures/demo_repo
 # emits envelope v0 JSON with 3 findings (aws-access-key-id, database-url, jwt-token) and exits 1
 ```
 
-## Rule Inventory (`pack-v1` v1.0.0)
+## Rule Inventory (`pack-v1` v1.1.0)
 
-Full changelog: [`rules/pack-v1/CHANGELOG.md`](rules/pack-v1/CHANGELOG.md).
+Full changelog and FP/recall measurements: [`rules/pack-v1/CHANGELOG.md`](rules/pack-v1/CHANGELOG.md).
 
-| Rule ID | Provider / Pattern | Severity | Confidence |
-| --- | --- | --- | --- |
-| `openai-api-key` | OpenAI API keys (`sk-...`, `sk-proj-...`, `sk-svcacct-...`, `sk-admin-...`; excludes `sk-ant-...`) | `high` | `high` |
-| `anthropic-api-key` | Anthropic API keys (`sk-ant-...`, `sk-ant-api03-...`, `sk-ant-admin01-...`) | `high` | `high` |
-| `google-api-key` | Google / Gemini API keys (`AIza...`, 39 chars) | `high` | `high` |
-| `aws-access-key-id` | AWS IAM access key IDs (`AKIA...`, `ASIA...`) | `high` | `high` |
-| `github-token` | GitHub classic (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`) and fine-grained (`github_pat_`) tokens | `critical` | `high` |
-| `slack-token` | Slack API tokens (`xoxb-`, `xoxa-`, `xoxp-`, `xoxr-`, `xoxs-`) | `high` | `high` |
-| `stripe-api-key` | Stripe live / restricted-live secret keys (`sk_live_...`, `rk_live_...`) | `critical` | `high` |
-| `jwt-token` | Three-part base64url JWTs (`eyJ...`) | `medium` | `medium` |
-| `private-key-header` | PEM private key headers (`PRIVATE KEY`, `RSA`, `EC`, `DSA`, `OPENSSH`, `PGP`, `ENCRYPTED`) | `critical` | `high` |
-| `database-url` | Database URLs with embedded credentials (`postgres://`, `postgresql://`, `mysql://`, `mongodb://`, `mongodb+srv://`, `redis://`, `rediss://`) | `high` | `high` |
-| `generic-api-key` | Keyword-prefixed credential assignments (`api_key`, `secret_key`, `access_token`, `auth_token`, `client_secret`, len ≥ 20) | `medium` | `low` |
+| Rule ID | Provider / Pattern | Severity | Confidence | Entropy Gate |
+| --- | --- | --- | --- | --- |
+| `openai-api-key` | OpenAI API keys (`sk-...`, `sk-proj-...`, `sk-svcacct-...`, `sk-admin-...`; excludes `sk-ant-...`) | `high` | `high` | `0.0` (prefix-gated) |
+| `anthropic-api-key` | Anthropic API keys (`sk-ant-...`, `sk-ant-api03-...`, `sk-ant-admin01-...`) | `high` | `high` | `0.0` (prefix-gated) |
+| `google-api-key` | Google / Gemini API keys (`AIza...`, 39 chars) | `high` | `high` | `0.0` (prefix-gated) |
+| `aws-access-key-id` | AWS IAM access key IDs (`AKIA...`, `ASIA...`) | `high` | `high` | `0.0` (prefix-gated) |
+| `github-token` | GitHub classic (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`) and fine-grained (`github_pat_`) tokens | `critical` | `high` | `0.0` (prefix-gated) |
+| `slack-token` | Slack API tokens (`xoxb-`, `xoxa-`, `xoxp-`, `xoxr-`, `xoxs-`) | `high` | `high` | `0.0` (prefix-gated) |
+| `stripe-api-key` | Stripe live / restricted-live secret keys (`sk_live_...`, `rk_live_...`) | `critical` | `high` | `0.0` (prefix-gated) |
+| `jwt-token` | Three-part base64url JWTs (`eyJ...`) | `medium` | `medium` | `3.5` bits/char |
+| `private-key-header` | PEM private key headers (`PRIVATE KEY`, `RSA`, `EC`, `DSA`, `OPENSSH`, `PGP`, `ENCRYPTED`) | `critical` | `high` | `0.0` (header-gated) |
+| `database-url` | Database URLs with embedded credentials (`postgres://`, `postgresql://`, `mysql://`, `mongodb://`, `mongodb+srv://`, `redis://`, `rediss://`) + stopwords | `high` | `high` | `0.0` (URL-gated) |
+| `generic-api-key` | Keyword-prefixed credential assignments (`api_key`, `secret_key`, `access_token`, `auth_token`, `client_secret`, len ≥ 20) + stopwords | `medium` | `low` | `3.5` bits/char |
 
 ## CLI Usage
 
@@ -88,9 +94,27 @@ cat sample.txt | koality-secret-scanner scan --stdin --out -
 
 # Stamp an explicit RFC 3339 UTC ingestion timestamp
 koality-secret-scanner scan --path ./my-repo --ingested-at 2026-12-28T12:00:00Z
+
+# Opt-in single-pass encoded-variant inspection (bounded size, no recursion)
+koality-secret-scanner scan --path ./my-repo --decode-base64 --decode-url
 ```
 
 `python -m secret_scanner.cli` accepts the exact same arguments.
+
+### Inline Allow Annotations
+
+Suppress intentional synthetic or non-secret values with either exact comment token (ASCII, case-insensitive, word-bounded, **first token** after the comment marker):
+
+- `koality-secret:allow`
+- `tool:allow`
+
+Supported placements:
+
+- Trailing comment outside string literals on the same line after the match, separated by whitespace (`#`, `//`, `--`, or closed `/* ... */` / `<!-- ... -->`; mid-line `;` is ignored so statement terminators cannot spoof suppression).
+- Leading comment on the same line before the match (`#`, `//`, `--`, `;`, or closed `/* ... */` / `<!-- ... -->`).
+- Comment-only line immediately preceding the match (`#`, `//`, `--`, `;`, or closed `/* ... */` / `<!-- ... -->`).
+
+Encoded payloads cannot self-allowlist: allow annotations inside decoded base64 or URL-encoded text are ignored; only annotations visible in the source text apply.
 
 ### Exit Codes
 
@@ -108,8 +132,8 @@ koality-secret-scanner/
 │   ├── empty-pack/
 │   │   └── pack.toml          # Empty v0 rule pack (pack_version = "0.0.0", rules = [])
 │   └── pack-v1/
-│       ├── CHANGELOG.md       # Independent rule-pack semver changelog
-│       └── pack.toml          # Default provider rule pack v1 (11 rules, v1.0.0)
+│       ├── CHANGELOG.md       # Independent rule-pack semver changelog & FP/recall log
+│       └── pack.toml          # Default provider rule pack v1 (11 rules, v1.1.0)
 ├── schemas/
 │   ├── findings-envelope-v0.schema.json   # Vendored from koality-findings-normalizer@fb3e585
 │   └── PROVENANCE.md
@@ -121,11 +145,15 @@ koality-secret-scanner/
 │       ├── detector.py        # RulePackDetector implementing Detector protocol
 │       ├── engine.py          # Offline directory & stdin scan engine
 │       ├── envelope.py        # Envelope v0 emission, hashing, validation
+│       ├── filters.py         # Entropy, stopwords, allow annotations, bounded decoders
 │       ├── models.py          # Rule, RulePack, ScanTarget, RawMatch, Detector
 │       └── rules_loader.py    # Strict TOML loader (stdlib tomllib)
 └── tests/
     ├── fixtures/
     │   ├── clean_repo/
+    │   ├── corpus/
+    │   │   ├── benign/        # Lockfiles, UUIDs/hashes, docs, placeholders, allow samples
+    │   │   └── canary/        # Segment-assembled synthetic canary & encoded corpora
     │   ├── demo_repo/         # Planted synthetic findings for one-command demo
     │   └── rules/<rule_id>/{positive,negative}/
     └── golden/
@@ -146,7 +174,7 @@ pytest tests
 | --- | --- | --- |
 | Slice 0 | Repo scaffold, beautification, CLI skeleton (`--path` / `--stdin`), detector interface, empty TOML pack loader, envelope v0 emission & validation, exit codes `0`/`1`/`2`, golden tests | **Implemented** |
 | Slice 1 | Provider rule pack v1 (OpenAI, Anthropic, Gemini, AWS, GitHub, Slack, Stripe, JWTs, private keys, DB URLs, generic API key), rule lint script, positive/negative synthetic fixtures, demo repo, wheel-install CI smoke test | **Implemented** |
-| Slice 2 | Shannon entropy tuning, stopwords, inline allow annotations, opt-in encoded-variant handling | Planned |
+| Slice 2 | Shannon entropy tuning, stopwords, inline allow annotations (`koality-secret:allow` / `tool:allow`), opt-in single-pass base64/URL decode, benign/canary FP & recall evaluation | **Implemented** |
 | Slice 3 | Committable baseline file, `verify` mode, and `--baseline-prune` | Planned |
 | Slice 4 | Deterministic redaction by default across all carrier fields | Planned |
 | Slice 5 | Multi-arch Docker image, GitHub Action wrapper, SARIF output, offline syscall enforcement test | Planned |

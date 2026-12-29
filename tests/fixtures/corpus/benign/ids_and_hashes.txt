@@ -1,0 +1,9 @@
+# Benign identifiers, UUIDs, git commits, and checksums
+request_id = "550e8400-e29b-41d4-a716-446655440000"
+trace_id = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+commit_sha = "d462cb8f9025effbb404ff44f8aed123456789ab"
+sha256_digest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+sha1_digest = "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+md5_digest = "d41d8cd98f00b204e9800998ecf8427e"
+image_ref = "ghcr.io/example/service@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+api_key_uuid = "00000000-0000-0000-0000-000000000000"
