@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import tempfile
 from collections import Counter
 from dataclasses import dataclass
@@ -21,7 +22,8 @@ from typing import Any
 from secret_scanner import ENGINE_NAME, __version__
 from secret_scanner.engine import (
     ScanError,
-    _is_link_or_junction,
+    _is_link_or_junction_stat,
+    check_no_link_or_junction_components,
     safe_read_regular_file_bytes,
     validate_fs_path_arg,
 )
@@ -29,6 +31,7 @@ from secret_scanner.envelope import (
     EXT_BASELINE_KEY_FIELD,
     build_envelope,
     compute_baseline_key,
+    has_forbidden_text_char,
     normalize_baseline_path,
     strict_json_loads,
 )
@@ -42,7 +45,6 @@ MAX_BASELINE_JSON_DEPTH = 16
 
 _HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z", re.ASCII)
 _RULE_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]*\Z", re.ASCII)
-_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 _ALLOWED_TOP_KEYS = frozenset({"baseline_version", "entries", "pack", "scanner"})
 _ALLOWED_COMPONENT_KEYS = frozenset({"name", "version"})
@@ -92,12 +94,31 @@ class BaselineFilterResult:
     stale_occurrences: int
 
 
+def _check_mapping_keys(
+    obj: dict[Any, Any],
+    allowed: frozenset[str],
+    required: frozenset[str],
+    context: str,
+) -> None:
+    """Validate mapping keys are all strings and match allowed/required sets."""
+    for key in obj.keys():
+        if not isinstance(key, str):
+            raise BaselineError(f"{context} keys must be strings")
+    keys = set(obj.keys())
+    unknown = sorted(keys - allowed)
+    if unknown:
+        raise BaselineError(f"{context} contains unknown keys: {', '.join(unknown)}")
+    missing = sorted(required - keys)
+    if missing:
+        raise BaselineError(f"{context} missing required keys: {', '.join(missing)}")
+
+
 def _validate_clean_string(value: Any, field_name: str) -> str:
-    """Validate non-empty string with no control chars (checked before strip)."""
+    """Validate non-empty string with no control/format/line-sep/surrogate chars."""
     if not isinstance(value, str):
         raise BaselineError(f"Field '{field_name}' must be a string")
-    if _CONTROL_CHAR_RE.search(value):
-        raise BaselineError(f"Field '{field_name}' contains control characters")
+    if has_forbidden_text_char(value):
+        raise BaselineError(f"Field '{field_name}' contains forbidden characters")
     if not value or not value.strip():
         raise BaselineError(f"Field '{field_name}' must be a non-empty string")
     return value
@@ -126,17 +147,12 @@ def _validate_strict_posix_baseline_path(value: Any, field_name: str) -> str:
 def _validate_component(value: Any, field_name: str) -> tuple[str, str]:
     if not isinstance(value, dict):
         raise BaselineError(f"Field '{field_name}' must be an object")
-    keys = set(value.keys())
-    unknown = sorted(keys - _ALLOWED_COMPONENT_KEYS)
-    if unknown:
-        raise BaselineError(
-            f"Field '{field_name}' contains unknown keys: {', '.join(unknown)}"
-        )
-    missing = sorted(_ALLOWED_COMPONENT_KEYS - keys)
-    if missing:
-        raise BaselineError(
-            f"Field '{field_name}' missing required keys: {', '.join(missing)}"
-        )
+    _check_mapping_keys(
+        value,
+        _ALLOWED_COMPONENT_KEYS,
+        _ALLOWED_COMPONENT_KEYS,
+        f"Field '{field_name}'",
+    )
     name = _validate_clean_string(value["name"], f"{field_name}.name")
     version = _validate_clean_string(value["version"], f"{field_name}.version")
     return name, version
@@ -145,17 +161,12 @@ def _validate_component(value: Any, field_name: str) -> tuple[str, str]:
 def _validate_entry(raw: Any, index: int) -> BaselineEntry:
     if not isinstance(raw, dict):
         raise BaselineError(f"entries[{index}] must be an object")
-    keys = set(raw.keys())
-    unknown = sorted(keys - _ALLOWED_ENTRY_KEYS)
-    if unknown:
-        raise BaselineError(
-            f"entries[{index}] contains unknown keys: {', '.join(unknown)}"
-        )
-    missing = sorted(_ALLOWED_ENTRY_KEYS - keys)
-    if missing:
-        raise BaselineError(
-            f"entries[{index}] missing required keys: {', '.join(missing)}"
-        )
+    _check_mapping_keys(
+        raw,
+        _ALLOWED_ENTRY_KEYS,
+        _ALLOWED_ENTRY_KEYS,
+        f"entries[{index}]",
+    )
 
     rule_id = _validate_clean_string(raw["rule_id"], f"entries[{index}].rule_id")
     if not _RULE_ID_RE.match(rule_id):
@@ -223,17 +234,12 @@ def validate_baseline_data(data: Any) -> Baseline:
     if not isinstance(data, dict):
         raise BaselineError("Baseline root must be a JSON object")
 
-    keys = set(data.keys())
-    unknown = sorted(keys - _ALLOWED_TOP_KEYS)
-    if unknown:
-        raise BaselineError(
-            f"Baseline contains unknown top-level keys: {', '.join(unknown)}"
-        )
-    missing = sorted(_ALLOWED_TOP_KEYS - keys)
-    if missing:
-        raise BaselineError(
-            f"Baseline missing required top-level keys: {', '.join(missing)}"
-        )
+    _check_mapping_keys(
+        data,
+        _ALLOWED_TOP_KEYS,
+        _ALLOWED_TOP_KEYS,
+        "Baseline",
+    )
 
     version = _validate_clean_string(data["baseline_version"], "baseline_version")
     if version != BASELINE_VERSION:
@@ -516,31 +522,53 @@ def serialize_baseline(baseline: Baseline) -> str:
     ).replace("\r\n", "\n")
 
 
+def _probe_write_target(target: Path, *, label: str) -> int | None:
+    """Inspect target via os.lstat and return existing mode bits (or None if missing)."""
+    try:
+        st = os.lstat(target)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise BaselineError(f"Failed to access {label} '{target}': {exc}") from exc
+    if _is_link_or_junction_stat(target, st):
+        raise BaselineError(
+            f"Refusing to overwrite symlink or reparse point for {label}: {target}"
+        )
+    if not stat.S_ISREG(st.st_mode):
+        raise BaselineError(
+            f"Refusing to overwrite non-regular file for {label}: {target}"
+        )
+    return stat.S_IMODE(st.st_mode)
+
+
 def safe_write_file_atomic(
     path: Path | str,
     content: str,
     *,
     label: str = "baseline",
 ) -> None:
-    """Atomically write LF UTF-8 content without following symlinks or corrupting existing files."""
+    """Atomically write LF UTF-8 content without following symlinks/junctions.
+
+    Walks existing ancestor components (without collapsing `..`), probes target
+    via `os.lstat` (catching broken NTFS junctions before creating any temp file),
+    preserves existing POSIX mode bits via `os.fchmod`, and leaves the existing
+    file untouched on any failure.
+    """
     try:
         target = validate_fs_path_arg(path, label=label)
+        check_no_link_or_junction_components(target, label=label, include_leaf=True)
     except ScanError as exc:
         raise BaselineError(str(exc)) from exc
 
-    if target.exists() or target.is_symlink():
-        if _is_link_or_junction(target):
-            raise BaselineError(
-                f"Refusing to overwrite symlink or reparse point for {label}: {target}"
-            )
-        if not target.is_file():
-            raise BaselineError(
-                f"Refusing to overwrite non-regular file for {label}: {target}"
-            )
+    existing_mode = _probe_write_target(target, label=label)
 
     encoded = content.replace("\r\n", "\n").encode("utf-8")
     parent = target.parent
     parent.mkdir(parents=True, exist_ok=True)
+    try:
+        check_no_link_or_junction_components(target, label=label, include_leaf=True)
+    except ScanError as exc:
+        raise BaselineError(str(exc)) from exc
     if not parent.is_dir():
         raise BaselineError(f"Parent path is not a directory for {label}: {parent}")
 
@@ -552,18 +580,16 @@ def safe_write_file_atomic(
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as fh:
+            if existing_mode is not None and hasattr(os, "fchmod"):
+                os.fchmod(fh.fileno(), existing_mode)
             fh.write(encoded)
             fh.flush()
             os.fsync(fh.fileno())
-        if target.exists() or target.is_symlink():
-            if _is_link_or_junction(target):
-                raise BaselineError(
-                    f"Refusing to overwrite symlink or reparse point for {label}: {target}"
-                )
-            if not target.is_file():
-                raise BaselineError(
-                    f"Refusing to overwrite non-regular file for {label}: {target}"
-                )
+        try:
+            check_no_link_or_junction_components(target, label=label, include_leaf=True)
+        except ScanError as exc:
+            raise BaselineError(str(exc)) from exc
+        _probe_write_target(target, label=label)
         os.replace(tmp_path, target)
     except Exception:
         try:

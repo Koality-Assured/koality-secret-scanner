@@ -28,10 +28,11 @@ from secret_scanner.cli import (
     main,
 )
 from secret_scanner.detector import RulePackDetector
-from secret_scanner.engine import scan_directory
+from secret_scanner.engine import ScanError, scan_directory
 from secret_scanner.envelope import (
     EXT_BASELINE_KEY_FIELD,
     compute_baseline_key,
+    has_forbidden_text_char,
     normalize_baseline_path,
     sha256_hex,
     strict_json_loads,
@@ -882,3 +883,268 @@ def test_verify_subprocess_utf8_lf_stdio() -> None:
     assert proc.stdout.endswith(b"\n")
     assert validate_envelope(strict_json_loads(proc.stdout.decode("utf-8"))) == []
     assert b"baseline: 3 entries" in proc.stderr
+
+
+def test_ancestor_symlink_and_junction_blocked_for_read_and_write(
+    tmp_path: Path,
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    real_bl = outside / "baseline.json"
+    empty_text = json.dumps(_make_empty_baseline_dict()) + "\n"
+    real_bl.write_text(empty_text, encoding="utf-8")
+
+    # 1. Symlinked ancestor directory (POSIX or Windows with symlink privilege).
+    sym_dir = tmp_path / "sym_dir"
+    created_dir_symlink = False
+    try:
+        os.symlink(outside, sym_dir, target_is_directory=True)
+        created_dir_symlink = True
+    except (OSError, NotImplementedError):
+        pass
+
+    if created_dir_symlink:
+        with pytest.raises(BaselineError, match="symlink or reparse point"):
+            load_baseline(sym_dir / "baseline.json")
+        with pytest.raises(BaselineError, match="symlink or reparse point"):
+            load_baseline(sym_dir / ".." / "outside" / "baseline.json")
+        with pytest.raises(BaselineError, match="symlink or reparse point"):
+            safe_write_file_atomic(sym_dir / "new.json", empty_text)
+        with pytest.raises(BaselineError, match="symlink or reparse point"):
+            safe_write_file_atomic(sym_dir / "new_sub" / "nested.json", empty_text)
+        assert not (outside / "new.json").exists()
+        assert not (outside / "new_sub").exists()
+        assert real_bl.read_text(encoding="utf-8") == empty_text
+
+        # Broken leaf symlink must fail before creating any temp file.
+        broken_link = tmp_path / "broken.json"
+        os.symlink(tmp_path / "does_not_exist.json", broken_link)
+        with pytest.raises(BaselineError, match="symlink or reparse point"):
+            safe_write_file_atomic(broken_link, empty_text)
+        assert list(tmp_path.glob("*.tmp")) == []
+
+    # 2. Windows NTFS directory junction ancestor (read, create, nested create, ../, broken).
+    if os.name == "nt":
+        junc_dir = tmp_path / "junc_dir"
+        proc = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(junc_dir), str(outside)],
+            capture_output=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            try:
+                with pytest.raises(BaselineError, match="symlink or reparse point"):
+                    load_baseline(junc_dir / "baseline.json")
+                with pytest.raises(BaselineError, match="symlink or reparse point"):
+                    load_baseline(junc_dir / ".." / "outside" / "baseline.json")
+                with pytest.raises(BaselineError, match="symlink or reparse point"):
+                    safe_write_file_atomic(junc_dir / "baseline.json", "{}\n")
+                with pytest.raises(BaselineError, match="symlink or reparse point"):
+                    safe_write_file_atomic(junc_dir / "new_file.json", "{}\n")
+                with pytest.raises(BaselineError, match="symlink or reparse point"):
+                    safe_write_file_atomic(
+                        junc_dir / "nested" / "new_file.json", "{}\n"
+                    )
+                assert not (outside / "new_file.json").exists()
+                assert not (outside / "nested").exists()
+                assert real_bl.read_text(encoding="utf-8") == empty_text
+                assert list(outside.glob("*.tmp")) == []
+            finally:
+                subprocess.run(
+                    ["cmd", "/c", "rmdir", str(junc_dir)],
+                    capture_output=True,
+                    check=False,
+                )
+
+        # Broken NTFS junction as leaf target must fail before creating any .tmp file.
+        missing_target = tmp_path / "removed_target"
+        missing_target.mkdir()
+        broken_junc = tmp_path / "broken_junc"
+        proc_broken = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(broken_junc), str(missing_target)],
+            capture_output=True,
+            check=False,
+        )
+        if proc_broken.returncode == 0:
+            missing_target.rmdir()
+            try:
+                with pytest.raises(BaselineError, match="symlink or reparse point"):
+                    safe_write_file_atomic(broken_junc, "{}\n")
+                assert list(tmp_path.glob("*.tmp")) == []
+            finally:
+                subprocess.run(
+                    ["cmd", "/c", "rmdir", str(broken_junc)],
+                    capture_output=True,
+                    check=False,
+                )
+
+        # Windows drive-relative path (e.g. D:foo) must be rejected.
+        with pytest.raises(BaselineError, match="drive-relative"):
+            load_baseline("D:relative_baseline.json")
+
+
+def test_value_error_during_scan_exits_2_not_1(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    pack_dir = _write_synthetic_pack(tmp_path / "pack")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "sample.txt").write_text("marker=TEST_0001\n", encoding="utf-8")
+
+    from secret_scanner import engine as engine_mod
+    from secret_scanner.models import RawMatch
+
+    def _bad_match_to_finding(match: RawMatch, **kwargs: object) -> dict:
+        raise ValueError("Baseline path contains forbidden character: 'C:config.py'")
+
+    monkeypatch.setattr(engine_mod, "match_to_finding", _bad_match_to_finding)
+
+    # engine.scan_directory wraps ValueError into ScanError.
+    with pytest.raises(ScanError, match="forbidden character"):
+        scan_directory(
+            repo,
+            RulePackDetector(load_rule_pack(pack_dir)),
+            load_rule_pack(pack_dir),
+        )
+
+    # CLI exits 2 (EXIT_USAGE_ERROR), never 1 (EXIT_FINDINGS).
+    code = main(["scan", "--path", str(repo), "--rules", str(pack_dir)])
+    cap = capsys.readouterr()
+    assert code == EXIT_USAGE_ERROR
+    assert "error:" in cap.err.lower()
+
+
+def test_unicode_control_format_separators_and_surrogates_rejected() -> None:
+    forbidden_samples = (
+        "a\x85b",  # C1 control (NEL)
+        "a\x9bb",  # C1 control (CSI)
+        "a\u202eb",  # BiDi RLO
+        "a\u2066b",  # BiDi LRI
+        "a\u200bb",  # Zero-width space
+        "\ufeffa",  # BOM (Cf)
+        "a\u2028b",  # Line separator
+        "a\u2029b",  # Paragraph separator
+        "a\ud800b",  # Lone surrogate (Cs)
+    )
+    for sample in forbidden_samples:
+        assert has_forbidden_text_char(sample) is True, repr(sample)
+        with pytest.raises(ValueError):
+            normalize_baseline_path(sample)
+        doc = _make_empty_baseline_dict()
+        doc["scanner"] = {"name": sample, "version": "0.1.0"}
+        with pytest.raises(BaselineError, match="forbidden"):
+            validate_baseline_data(doc)
+
+
+def test_validate_baseline_rejects_non_string_dict_keys() -> None:
+    bad_root = _make_empty_baseline_dict()
+    bad_root[1] = "unexpected"  # type: ignore[index]
+    with pytest.raises(BaselineError, match="keys must be strings"):
+        validate_baseline_data(bad_root)
+
+    bad_scanner = _make_empty_baseline_dict()
+    bad_scanner["scanner"] = {1: "kss", "version": "0.1.0"}  # type: ignore[dict-item]
+    with pytest.raises(BaselineError, match="keys must be strings"):
+        validate_baseline_data(bad_scanner)
+
+    bad_entry = _make_empty_baseline_dict()
+    bad_entry["entries"] = [{1: "bad"}]
+    with pytest.raises(BaselineError, match="keys must be strings"):
+        validate_baseline_data(bad_entry)
+
+
+def test_identical_output_paths_rejected_with_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    same_file = tmp_path / "shared.json"
+    # scan --out and --baseline-out identical (same literal path & ./ alias)
+    assert (
+        main(
+            [
+                "scan",
+                "--path",
+                str(DEMO_REPO),
+                "--out",
+                str(same_file),
+                "--baseline-out",
+                str(same_file),
+            ]
+        )
+        == EXIT_USAGE_ERROR
+    )
+    assert not same_file.exists()
+
+    alias_file = tmp_path / "." / "shared.json"
+    assert (
+        main(
+            [
+                "scan",
+                "--path",
+                str(DEMO_REPO),
+                "--out",
+                str(same_file),
+                "--baseline-out",
+                str(alias_file),
+            ]
+        )
+        == EXIT_USAGE_ERROR
+    )
+    assert not same_file.exists()
+
+    # verify --baseline --baseline-prune --out <same baseline>
+    stale_in = GOLDEN_DIR / "baseline_stale_input.baseline.json"
+    bl_copy = tmp_path / "baseline.json"
+    orig_bytes = stale_in.read_bytes()
+    bl_copy.write_bytes(orig_bytes)
+    assert (
+        main(
+            [
+                "verify",
+                "--path",
+                str(DEMO_REPO),
+                "--baseline",
+                str(bl_copy),
+                "--baseline-prune",
+                "--out",
+                str(bl_copy),
+            ]
+        )
+        == EXIT_USAGE_ERROR
+    )
+    assert bl_copy.read_bytes() == orig_bytes
+
+    # verify --baseline-prune-out colliding with --out
+    prune_out = tmp_path / "pruned.json"
+    assert (
+        main(
+            [
+                "verify",
+                "--path",
+                str(DEMO_REPO),
+                "--baseline",
+                str(bl_copy),
+                "--baseline-prune",
+                "--baseline-prune-out",
+                str(prune_out),
+                "--out",
+                str(prune_out),
+            ]
+        )
+        == EXIT_USAGE_ERROR
+    )
+    assert not prune_out.exists()
+    capsys.readouterr()
+
+
+def test_atomic_write_preserves_posix_mode_bits(tmp_path: Path) -> None:
+    if not hasattr(os, "fchmod"):
+        pytest.skip("os.fchmod not available on this platform")
+    target = tmp_path / "mode_test.json"
+    target.write_text('{"baseline_version":"0"}\n', encoding="utf-8")
+    os.chmod(target, 0o640)
+    safe_write_file_atomic(target, '{"baseline_version":"0"}\n')
+    import stat as stat_mod
+
+    assert stat_mod.S_IMODE(os.lstat(target).st_mode) == 0o640

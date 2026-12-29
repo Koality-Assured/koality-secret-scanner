@@ -8,12 +8,16 @@ import stat
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from secret_scanner.envelope import build_envelope, match_to_finding
+from secret_scanner.envelope import (
+    build_envelope,
+    has_forbidden_text_char,
+    match_to_finding,
+)
 from secret_scanner.models import Detector, RulePack, ScanTarget
 
 DEFAULT_EXCLUDED_DIRS = frozenset({".git"})
 STDIN_SOURCE_NAME = "stdin"
-_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+_DRIVE_RELATIVE_RE = re.compile(r"\A[A-Za-z]:(?![\\/])", re.ASCII)
 
 
 class ScanError(Exception):
@@ -34,20 +38,31 @@ def _normalize_rel_path(path: Path, root: Path) -> str:
     return posix
 
 
-def _is_link_or_junction(path: Path) -> bool:
-    """Return True for symlinks, Windows directory junctions, or reparse points."""
-    if path.is_symlink():
+def _is_link_or_junction_stat(path: Path, st: os.stat_result) -> bool:
+    """Return True if lstat result or Path indicates a symlink, junction, or reparse point."""
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    reparse_attr = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    file_attrs = getattr(st, "st_file_attributes", 0)
+    if reparse_attr and (file_attrs & reparse_attr):
         return True
     is_junction = getattr(path, "is_junction", None)
-    if callable(is_junction) and is_junction():
-        return True
+    if callable(is_junction):
+        try:
+            if is_junction():
+                return True
+        except OSError:
+            return True
+    return False
+
+
+def _is_link_or_junction(path: Path) -> bool:
+    """Return True for symlinks, Windows directory junctions, or reparse points."""
     try:
         st = os.lstat(path)
     except OSError:
         return True
-    reparse_attr = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
-    file_attrs = getattr(st, "st_file_attributes", 0)
-    return bool(reparse_attr and (file_attrs & reparse_attr))
+    return _is_link_or_junction_stat(path, st)
 
 
 def _is_within_root(path: Path, resolved_root: Path) -> bool:
@@ -61,17 +76,64 @@ def _is_within_root(path: Path, resolved_root: Path) -> bool:
 def validate_fs_path_arg(raw_path: str | Path, *, label: str = "path") -> Path:
     """Validate a filesystem path argument before stripping whitespace.
 
-    Rejects control characters (including NUL, CR, LF, tab) and empty/whitespace-only
-    values.
+    Rejects control/format/line-sep/surrogate characters (checked before
+    stripping), empty/whitespace-only values, and Windows drive-relative paths
+    such as `D:foo`.
     """
     text = os.fspath(raw_path)
     if not isinstance(text, str):
         raise ScanError(f"Invalid {label}: expected string path")
-    if _CONTROL_CHAR_RE.search(text):
-        raise ScanError(f"Invalid {label}: contains control character")
+    if has_forbidden_text_char(text):
+        raise ScanError(f"Invalid {label}: contains forbidden character")
     if not text or not text.strip():
         raise ScanError(f"Invalid {label}: must not be empty")
+    if os.name == "nt" and _DRIVE_RELATIVE_RE.match(text):
+        raise ScanError(f"Invalid {label}: Windows drive-relative path not allowed")
     return Path(text)
+
+
+def check_no_link_or_junction_components(
+    path: Path,
+    *,
+    label: str = "path",
+    include_leaf: bool = True,
+) -> None:
+    """Walk non-collapsed path prefixes from root and reject any link/junction.
+
+    Relative paths are anchored to `os.getcwd()` without lexically collapsing
+    `..` segments so paths like `junc_dir/../outside.json` are caught at
+    `junc_dir` before traversal.
+    """
+    if os.name == "nt" and path.root and not path.drive:
+        cwd_anchor = Path(os.getcwd()).drive + path.root
+        raw_parts = (cwd_anchor,) + path.parts[1:]
+    elif not path.is_absolute():
+        raw_parts = Path(os.getcwd()).parts + path.parts
+    else:
+        raw_parts = path.parts
+
+    if not raw_parts:
+        return
+
+    limit = len(raw_parts) if include_leaf else len(raw_parts) - 1
+    current = Path(raw_parts[0])
+    for part in raw_parts[1:limit]:
+        if part in ("", "."):
+            continue
+        current = current / part
+        try:
+            st = os.lstat(current)
+        except FileNotFoundError:
+            if part == "..":
+                continue
+            break
+        except OSError as exc:
+            raise ScanError(f"Failed to inspect {label} '{current}': {exc}") from exc
+
+        if _is_link_or_junction_stat(current, st):
+            raise ScanError(
+                f"Refusing to traverse symlink or reparse point for {label}: {current}"
+            )
 
 
 def safe_read_regular_file_bytes(
@@ -82,19 +144,20 @@ def safe_read_regular_file_bytes(
 ) -> bytes:
     """Safely read a regular file using a single descriptor, fstat, and size cap.
 
-    Rejects symlinks, Windows NTFS junctions/reparse points, non-regular files
-    (directories, FIFOs, devices), concurrent symlink/inode swaps, and files
-    exceeding `max_bytes`.
+    Walks existing ancestor components without collapsing `..`, rejecting any
+    symlink, Windows NTFS junction/reparse point, non-regular file (directory,
+    FIFO, device), concurrent symlink/inode swap, or file exceeding `max_bytes`.
     """
     if max_bytes < 0:
         raise ScanError(f"Invalid max_bytes bound: {max_bytes}")
     target = validate_fs_path_arg(path, label=label)
+    check_no_link_or_junction_components(target, label=label, include_leaf=True)
     try:
         lstat_info = os.lstat(target)
     except OSError as exc:
         raise ScanError(f"Failed to access {label} '{target}': {exc}") from exc
 
-    if _is_link_or_junction(target):
+    if _is_link_or_junction_stat(target, lstat_info):
         raise ScanError(
             f"Refusing to read symlink or reparse point for {label}: {target}"
         )
@@ -220,11 +283,14 @@ def scan_directory(
 ) -> dict[str, Any]:
     """Scan a directory tree offline and return a deterministic v0 envelope."""
     targets = iter_directory_targets(Path(root))
-    findings = [
-        match_to_finding(match, ingested_at=ingested_at)
-        for target in targets
-        for match in detector.scan_target(target)
-    ]
+    try:
+        findings = [
+            match_to_finding(match, ingested_at=ingested_at)
+            for target in targets
+            for match in detector.scan_target(target)
+        ]
+    except ValueError as exc:
+        raise ScanError(f"Failed to build finding envelope: {exc}") from exc
     return build_envelope(
         pack_name=pack.name,
         pack_version=pack.version,
@@ -255,10 +321,13 @@ def scan_stdin(
         )
     normalized = _normalize_newlines(text)
     target = ScanTarget(path=source_name, content=normalized, source="stdin")
-    findings = [
-        match_to_finding(match, ingested_at=ingested_at)
-        for match in detector.scan_target(target)
-    ]
+    try:
+        findings = [
+            match_to_finding(match, ingested_at=ingested_at)
+            for match in detector.scan_target(target)
+        ]
+    except ValueError as exc:
+        raise ScanError(f"Failed to build finding envelope: {exc}") from exc
     return build_envelope(
         pack_name=pack.name,
         pack_version=pack.version,

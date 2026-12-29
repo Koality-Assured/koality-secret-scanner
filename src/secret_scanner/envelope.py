@@ -12,6 +12,7 @@ import importlib.resources
 import json
 import math
 import re
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -31,8 +32,23 @@ from secret_scanner.models import RawMatch
 SCHEMA_FILENAME = "findings-envelope-v0.schema.json"
 MAX_JSON_DEPTH = 64
 EXT_BASELINE_KEY_FIELD = "ext_secret_baseline_key"
-_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 _WINDOWS_DRIVE_RE = re.compile(r"\A[A-Za-z]:", re.ASCII)
+
+
+def has_forbidden_text_char(value: str) -> bool:
+    """Return True if text contains control, format, line-sep, or surrogate chars.
+
+    Rejects Unicode `Cc` (C0/DEL/C1 controls), `Cf` (BiDi overrides/isolates,
+    zero-width chars, BOM), `Cs` (lone UTF-16 surrogates), and U+2028/U+2029.
+    """
+    for ch in value:
+        if ch in ("\u2028", "\u2029"):
+            return True
+        if unicodedata.category(ch) in ("Cc", "Cf", "Cs"):
+            return True
+    return False
+
+
 _LOCATION_HASH_FIELDS = (
     "path",
     "start_line",
@@ -240,14 +256,14 @@ def normalize_rfc3339_utc(value: str) -> str:
 def normalize_baseline_path(path: str) -> str:
     """Normalize and validate a relative POSIX path for baseline fingerprinting.
 
-    Rejects control characters (before stripping), empty/whitespace-only paths,
-    absolute paths (leading `/` or Windows drive letters), trailing slashes,
-    and `.` / `..` / empty segments.
+    Rejects control/format/line-sep/surrogate characters (before stripping),
+    empty/whitespace-only paths, absolute paths (leading `/` or Windows drive
+    letters), trailing slashes, and `.` / `..` / empty segments.
     """
     if not isinstance(path, str):
         raise ValueError("Baseline path must be a string")
-    if _CONTROL_CHAR_RE.search(path):
-        raise ValueError(f"Baseline path contains control character: {path!r}")
+    if has_forbidden_text_char(path):
+        raise ValueError(f"Baseline path contains forbidden character: {path!r}")
     if not path or not path.strip():
         raise ValueError("Baseline path must be a non-empty string")
     posix = path.replace("\\", "/")

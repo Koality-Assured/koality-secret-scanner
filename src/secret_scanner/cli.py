@@ -9,6 +9,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 from typing import Sequence
@@ -24,7 +25,12 @@ from secret_scanner.baseline import (
     serialize_baseline,
 )
 from secret_scanner.detector import RulePackDetector
-from secret_scanner.engine import ScanError, scan_directory, scan_stdin
+from secret_scanner.engine import (
+    ScanError,
+    scan_directory,
+    scan_stdin,
+    validate_fs_path_arg,
+)
 from secret_scanner.envelope import (
     normalize_rfc3339_utc,
     serialize_envelope,
@@ -214,6 +220,20 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _paths_refer_to_same_file(path_a: str, path_b: str) -> bool:
+    """Return True if two filesystem path arguments refer to the same target file."""
+    norm_a = os.path.normcase(os.path.realpath(path_a))
+    norm_b = os.path.normcase(os.path.realpath(path_b))
+    if norm_a == norm_b:
+        return True
+    try:
+        if os.path.exists(path_a) and os.path.exists(path_b):
+            return os.path.samefile(path_a, path_b)
+    except OSError:
+        pass
+    return False
+
+
 def _execute_scan_or_verify(args: argparse.Namespace, *, is_verify: bool) -> int:
     baseline_path: str | None = args.baseline_path
     baseline_out: str | None = getattr(args, "baseline_out", None)
@@ -250,6 +270,35 @@ def _execute_scan_or_verify(args: argparse.Namespace, *, is_verify: bool) -> int
             file=sys.stderr,
         )
         return EXIT_USAGE_ERROR
+
+    planned_baseline_write: str | None = None
+    if baseline_prune:
+        planned_baseline_write = (
+            baseline_prune_out if baseline_prune_out is not None else baseline_path
+        )
+    elif baseline_out is not None:
+        planned_baseline_write = baseline_out
+
+    if (
+        args.output_file is not None
+        and args.output_file != "-"
+        and planned_baseline_write is not None
+        and planned_baseline_write != "-"
+    ):
+        try:
+            env_path = validate_fs_path_arg(args.output_file, label="output")
+            bl_path = validate_fs_path_arg(
+                planned_baseline_write, label="baseline output"
+            )
+        except ScanError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_USAGE_ERROR
+        if _paths_refer_to_same_file(str(env_path), str(bl_path)):
+            print(
+                "error: --out and baseline output path must not refer to the same file",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE_ERROR
 
     ingested_at: str | None = None
     if args.ingested_at is not None:
@@ -292,7 +341,13 @@ def _execute_scan_or_verify(args: argparse.Namespace, *, is_verify: bool) -> int
             envelope = scan_directory(
                 args.scan_path, detector, pack, ingested_at=ingested_at
             )
-    except (ScanError, OSError, UnicodeDecodeError, UnicodeEncodeError) as exc:
+    except (
+        ScanError,
+        OSError,
+        UnicodeDecodeError,
+        UnicodeEncodeError,
+        ValueError,
+    ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE_ERROR
 
