@@ -10,6 +10,9 @@ from __future__ import annotations
 import hashlib
 import importlib.resources
 import json
+import math
+import re
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -27,6 +30,25 @@ from secret_scanner import (
 from secret_scanner.models import RawMatch
 
 SCHEMA_FILENAME = "findings-envelope-v0.schema.json"
+MAX_JSON_DEPTH = 64
+EXT_BASELINE_KEY_FIELD = "ext_secret_baseline_key"
+_WINDOWS_DRIVE_RE = re.compile(r"\A[A-Za-z]:", re.ASCII)
+
+
+def has_forbidden_text_char(value: str) -> bool:
+    """Return True if text contains control, format, line-sep, or surrogate chars.
+
+    Rejects Unicode `Cc` (C0/DEL/C1 controls), `Cf` (BiDi overrides/isolates,
+    zero-width chars, BOM), `Cs` (lone UTF-16 surrogates), and U+2028/U+2029.
+    """
+    for ch in value:
+        if ch in ("\u2028", "\u2029"):
+            return True
+        if unicodedata.category(ch) in ("Cc", "Cf", "Cs"):
+            return True
+    return False
+
+
 _LOCATION_HASH_FIELDS = (
     "path",
     "start_line",
@@ -43,9 +65,97 @@ def _reject_json_constant(token: str) -> Any:
     raise ValueError(f"Non-standard JSON constant not allowed: {token!r}")
 
 
-def strict_json_loads(text: str) -> Any:
-    """Parse JSON strictly per RFC 8259, rejecting NaN/Infinity/-Infinity."""
-    return json.loads(text, parse_constant=_reject_json_constant)
+def _strict_parse_float(token: str) -> float:
+    """Parse JSON float and reject overflow/non-finite numbers."""
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"Non-finite JSON number not allowed: {token!r}")
+    return value
+
+
+def _reject_lone_surrogates(text: str) -> None:
+    """Reject lone UTF-16 surrogates (U+D800..U+DFFF) in decoded JSON strings."""
+    for ch in text:
+        code = ord(ch)
+        if 0xD800 <= code <= 0xDFFF:
+            raise ValueError("Lone UTF-16 surrogate not allowed in JSON")
+
+
+def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Build a dict while rejecting duplicate object keys and lone surrogates."""
+    obj: dict[str, Any] = {}
+    for key, value in pairs:
+        _reject_lone_surrogates(key)
+        if key in obj:
+            raise ValueError(f"Duplicate JSON object key not allowed: {key!r}")
+        obj[key] = value
+    return obj
+
+
+def _check_json_depth(text: str, max_depth: int) -> None:
+    """Iteratively guard JSON nesting depth outside string literals."""
+    depth = 0
+    in_string = False
+    escape = False
+    for ch in text:
+        if in_string:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{" or ch == "[":
+            depth += 1
+            if depth > max_depth:
+                raise ValueError(
+                    f"JSON nesting depth exceeds maximum allowed ({max_depth})"
+                )
+        elif ch == "}" or ch == "]":
+            if depth > 0:
+                depth -= 1
+
+
+def _validate_no_lone_surrogates(data: Any) -> None:
+    """Iteratively verify no decoded JSON string contains lone surrogates."""
+    stack: list[Any] = [data]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, str):
+            _reject_lone_surrogates(current)
+        elif isinstance(current, dict):
+            for key, value in current.items():
+                if isinstance(key, str):
+                    _reject_lone_surrogates(key)
+                stack.append(value)
+        elif isinstance(current, list):
+            stack.extend(current)
+
+
+def strict_json_loads(text: str, *, max_depth: int = MAX_JSON_DEPTH) -> Any:
+    """Parse JSON strictly per RFC 8259.
+
+    Rejects NaN/Infinity/-Infinity, float overflow, duplicate object keys,
+    lone UTF-16 surrogates, unescaped control characters, and nesting beyond
+    `max_depth`.
+    """
+    if not isinstance(text, str):
+        raise ValueError("JSON input must be a string")
+    if max_depth < 1:
+        raise ValueError("max_depth must be >= 1")
+    _check_json_depth(text, max_depth)
+    parsed = json.loads(
+        text,
+        strict=True,
+        parse_constant=_reject_json_constant,
+        parse_float=_strict_parse_float,
+        object_pairs_hook=_reject_duplicate_keys,
+    )
+    _validate_no_lone_surrogates(parsed)
+    return parsed
 
 
 def sha256_hex(text: str) -> str:
@@ -143,6 +253,56 @@ def normalize_rfc3339_utc(value: str) -> str:
     return utc_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def normalize_baseline_path(path: str) -> str:
+    """Normalize and validate a relative POSIX path for baseline fingerprinting.
+
+    Rejects control/format/line-sep/surrogate characters (before stripping),
+    empty/whitespace-only paths, absolute paths (leading `/` or Windows drive
+    letters), trailing slashes, and `.` / `..` / empty segments.
+    """
+    if not isinstance(path, str):
+        raise ValueError("Baseline path must be a string")
+    if has_forbidden_text_char(path):
+        raise ValueError(f"Baseline path contains forbidden character: {path!r}")
+    if not path or not path.strip():
+        raise ValueError("Baseline path must be a non-empty string")
+    posix = path.replace("\\", "/")
+    while posix.startswith("./"):
+        posix = posix[2:]
+    if not posix:
+        raise ValueError(f"Baseline path resolves to empty path: {path!r}")
+    if posix.startswith("/") or _WINDOWS_DRIVE_RE.match(posix):
+        raise ValueError(f"Baseline path must be relative: {path!r}")
+    if posix.endswith("/"):
+        raise ValueError(f"Baseline path must not end with '/': {path!r}")
+    parts = posix.split("/")
+    for part in parts:
+        if part in ("", ".", ".."):
+            raise ValueError(f"Baseline path contains invalid segment: {path!r}")
+    return posix
+
+
+def compute_baseline_key(
+    *,
+    rule_id: str,
+    path: str,
+    evidence_hash: str,
+) -> str:
+    """Compute line-agnostic content-addressed baseline fingerprint.
+
+    Hashes the canonical `(rule_id, normalized path, evidence_hash)` tuple so
+    fingerprints survive line-number and column shifts while remaining scoped
+    to the specific rule and file path. Excluded from `finding_id`.
+    """
+    normalized_path = normalize_baseline_path(path)
+    payload = {
+        "evidence_hash": evidence_hash,
+        "path": normalized_path,
+        "rule_id": rule_id,
+    }
+    return sha256_hex(canonical_json(payload))
+
+
 def match_to_finding(
     match: RawMatch,
     *,
@@ -176,10 +336,16 @@ def match_to_finding(
         location=location,
         evidence_hash=evidence_hash,
     )
+    baseline_key = compute_baseline_key(
+        rule_id=match.rule_id,
+        path=location["path"],
+        evidence_hash=evidence_hash,
+    )
     return {
         "confidence": match.confidence,
         "envelope_version": ENVELOPE_VERSION,
         "evidence_hash": evidence_hash,
+        EXT_BASELINE_KEY_FIELD: baseline_key,
         "finding_id": finding_id,
         "location": location,
         "message": match.message,

@@ -1,0 +1,41 @@
+{
+  "baseline_version": "0",
+  "entries": [
+    {
+      "baseline_key": "f61ae54b4c23e96128c4449a4aa9582c38b4aea9c15fb19c162fbd749dc5e3b9",
+      "count": 1,
+      "evidence_hash": "1a5d44a2dca19669d72edf4c4f1c27c4c1ca4b4408fbb17f6ce4ad452d78ddb3",
+      "path": "config.py",
+      "rule_id": "aws-access-key-id"
+    },
+    {
+      "baseline_key": "56b424a67183e9017828e01d2648daf75fa4019f2cdba367aae13cb3cc0e1854",
+      "count": 1,
+      "evidence_hash": "6d732f1aa47302188e6a66e3a062390f7bf957f2ce0bf8e59c6679b677bad22f",
+      "path": "config.py",
+      "rule_id": "database-url"
+    },
+    {
+      "baseline_key": "582c3dd4812ae2b2658540f7f480651f2eb0ae265d85f249fef10f6197c2565e",
+      "count": 1,
+      "evidence_hash": "b09a7ffad8d3a6a1675ef8673e1a7a1ceb2720b95ce7252a93668002a7bb9376",
+      "path": "config.py",
+      "rule_id": "jwt-token"
+    },
+    {
+      "baseline_key": "b38173c075731607008fb37f74577ebd8aae089e96bee00524a52d3a47bfd1ae",
+      "count": 1,
+      "evidence_hash": "13ac454934223d6262f47d906660fdd8f8d0cb733c99fcb188dc7b4486793a00",
+      "path": "removed/old.py",
+      "rule_id": "generic-api-key"
+    }
+  ],
+  "pack": {
+    "name": "pack-v1",
+    "version": "1.1.0"
+  },
+  "scanner": {
+    "name": "koality-secret-scanner",
+    "version": "0.1.0"
+  }
+}

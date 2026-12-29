@@ -1,0 +1,47 @@
+{
+  "engine": {
+    "name": "koality-secret-scanner",
+    "version": "0.1.0"
+  },
+  "envelope_version": "0",
+  "ext_secret_baseline": {
+    "active_entries": 2,
+    "baseline_version": "0",
+    "filtered_findings": 2,
+    "new_findings": 1,
+    "stale_entries": 0,
+    "stale_occurrences": 0
+  },
+  "findings": [
+    {
+      "confidence": "medium",
+      "envelope_version": "0",
+      "evidence_hash": "b09a7ffad8d3a6a1675ef8673e1a7a1ceb2720b95ce7252a93668002a7bb9376",
+      "ext_secret_baseline_key": "582c3dd4812ae2b2658540f7f480651f2eb0ae265d85f249fef10f6197c2565e",
+      "finding_id": "c0bfc468b7ca76aef185555632e4d40cc02e181f45d9d2afd119edfe98076d6f",
+      "location": {
+        "end_line": 7,
+        "path": "config.py",
+        "start_column": 13,
+        "start_line": 7
+      },
+      "message": "Possible JSON Web Token (JWT) detected.",
+      "rule_id": "jwt-token",
+      "rule_version": "1.1.0",
+      "scanner": {
+        "dialect_version": "0",
+        "name": "koality-secret-scanner",
+        "output_dialect": "koality-secret-scanner-json",
+        "version": "0.1.0"
+      },
+      "severity": "medium",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    }
+  ],
+  "pack": {
+    "name": "pack-v1",
+    "version": "1.1.0"
+  }
+}
