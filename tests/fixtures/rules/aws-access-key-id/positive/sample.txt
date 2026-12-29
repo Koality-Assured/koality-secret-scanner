@@ -1,0 +1,3 @@
+# Official AWS documentation example access key ID and synthetic ASIA ID (not real)
+AKIAIOSFODNN7EXAMPLE
+ASIAIOSFODNN7EXAMPLE

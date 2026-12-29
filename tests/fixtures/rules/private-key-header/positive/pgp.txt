@@ -1,0 +1,4 @@
+# Synthetic PGP private key block header marker only (no key material)
+-----BEGIN PGP PRIVATE KEY BLOCK-----
+SYNTHETIC_PLACEHOLDER_NO_KEY_MATERIAL
+-----END PGP PRIVATE KEY BLOCK-----

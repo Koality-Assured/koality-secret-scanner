@@ -40,13 +40,13 @@ class RulePackError(ValueError):
     """Raised when a rule pack file cannot be read or fails schema validation."""
 
 
-def default_empty_pack_path() -> Path:
-    """Locate the bundled empty v0 rule pack in wheel or source checkout."""
+def _bundled_pack_path(pack_dir_name: str) -> Path:
+    """Locate a bundled rule pack in wheel resources or source checkout."""
     try:
         pkg_pack = (
             importlib.resources.files("secret_scanner")
             / "rules"
-            / "empty-pack"
+            / pack_dir_name
             / "pack.toml"
         )
         if pkg_pack.is_file():
@@ -55,12 +55,22 @@ def default_empty_pack_path() -> Path:
         pass
 
     repo_pack = (
-        Path(__file__).resolve().parents[2] / "rules" / "empty-pack" / "pack.toml"
+        Path(__file__).resolve().parents[2] / "rules" / pack_dir_name / "pack.toml"
     )
     if repo_pack.is_file():
         return repo_pack
 
-    raise RulePackError("Could not locate bundled empty-pack/pack.toml")
+    raise RulePackError(f"Could not locate bundled {pack_dir_name}/pack.toml")
+
+
+def default_empty_pack_path() -> Path:
+    """Locate the bundled empty v0 rule pack in wheel or source checkout."""
+    return _bundled_pack_path("empty-pack")
+
+
+def default_pack_v1_path() -> Path:
+    """Locate the bundled provider rule pack v1 in wheel or source checkout."""
+    return _bundled_pack_path("pack-v1")
 
 
 def _resolve_pack_file(pack_path: Path) -> Path:

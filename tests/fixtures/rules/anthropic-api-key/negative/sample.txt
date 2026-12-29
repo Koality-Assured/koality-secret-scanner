@@ -1,0 +1,3 @@
+# Must not match anthropic-api-key: too short and OpenAI prefix
+short_token = "sk-ant-short123"
+openai_ref = "sk-proj-SYNTHETIC000000000000000000000000TEST"

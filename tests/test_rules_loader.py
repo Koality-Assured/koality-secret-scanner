@@ -9,6 +9,7 @@ import pytest
 from secret_scanner.rules_loader import (
     RulePackError,
     default_empty_pack_path,
+    default_pack_v1_path,
     load_rule_pack,
     validate_pack_data,
 )
@@ -20,6 +21,19 @@ def test_default_empty_pack_loads_cleanly() -> None:
     assert pack.name == "empty-pack"
     assert pack.version == "0.0.0"
     assert pack.rules == ()
+
+
+def test_default_pack_v1_loads_cleanly() -> None:
+    pack = load_rule_pack(default_pack_v1_path())
+    assert pack.schema_version == "0"
+    assert pack.name == "pack-v1"
+    assert pack.version == "1.0.0"
+    assert len(pack.rules) == 11
+    rule_ids = [r.id for r in pack.rules]
+    assert len(rule_ids) == len(set(rule_ids))
+    assert all(r.description.strip() for r in pack.rules)
+    assert all(r.keywords for r in pack.rules)
+    assert all(r.secret_group >= 1 for r in pack.rules)
 
 
 def test_load_rule_pack_from_directory_and_file(tmp_path: Path) -> None:

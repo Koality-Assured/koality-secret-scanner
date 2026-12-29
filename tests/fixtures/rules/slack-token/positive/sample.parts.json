@@ -1,0 +1,6 @@
+{
+  "description": "Synthetic placeholder Slack bot token assembled at lint runtime so fixtures do not trip GitHub Push Protection.",
+  "lines": [
+    ["xox", "b-", "000000000000", "-", "000000000000", "-", "SYNTHETIC000000000000000"]
+  ]
+}

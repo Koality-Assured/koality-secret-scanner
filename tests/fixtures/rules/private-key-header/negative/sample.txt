@@ -1,0 +1,6 @@
+# Must not match private-key-header: public key, certificate, and END footer
+-----BEGIN PUBLIC KEY-----
+SYNTHETIC_PLACEHOLDER_NOT_A_KEY
+-----END PUBLIC KEY-----
+-----BEGIN CERTIFICATE-----
+-----END PRIVATE KEY-----

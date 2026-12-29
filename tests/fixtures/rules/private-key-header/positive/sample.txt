@@ -1,0 +1,4 @@
+# Synthetic PEM header marker only (no key material)
+-----BEGIN RSA PRIVATE KEY-----
+SYNTHETIC_PLACEHOLDER_NO_KEY_MATERIAL
+-----END RSA PRIVATE KEY-----

@@ -40,6 +40,8 @@ packages = ["src/secret_scanner"]
 [tool.hatch.build.targets.wheel.force-include]
 "schemas/findings-envelope-v0.schema.json" = "secret_scanner/schemas/findings-envelope-v0.schema.json"
 "rules/empty-pack/pack.toml" = "secret_scanner/rules/empty-pack/pack.toml"
+"rules/pack-v1/pack.toml" = "secret_scanner/rules/pack-v1/pack.toml"
+"rules/pack-v1/CHANGELOG.md" = "secret_scanner/rules/pack-v1/CHANGELOG.md"
 
 [tool.hatch.build.targets.sdist]
 include = [

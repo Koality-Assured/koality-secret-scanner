@@ -1,0 +1,8 @@
+{
+  "description": "Synthetic Stripe test keys assembled at lint runtime to verify test keys are excluded without tripping GitHub Push Protection.",
+  "lines": [
+    ["stripe_test = \"", "sk", "_test_", "000000000000000000000000\""],
+    ["stripe_restricted_test = \"", "rk", "_test_", "000000000000000000000000\""],
+    ["stripe_short = \"sk_live_short\""]
+  ]
+}

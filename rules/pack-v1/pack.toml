@@ -1,0 +1,114 @@
+schema_version = "0"
+pack_name = "pack-v1"
+pack_version = "1.0.0"
+description = "Provider rule pack v1 (offline deterministic detectors, no entropy gating yet)."
+
+[[rules]]
+id = "openai-api-key"
+version = "1.0.0"
+description = "Possible OpenAI API key detected."
+severity = "high"
+confidence = "high"
+regex = '\b(sk-(?!(?i:ant-))(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{24,})\b'
+secret_group = 1
+keywords = ["sk-"]
+
+[[rules]]
+id = "anthropic-api-key"
+version = "1.0.0"
+description = "Possible Anthropic API key detected."
+severity = "high"
+confidence = "high"
+regex = '\b(sk-ant-(?:api\d{2}-|admin\d{2}-)?[A-Za-z0-9_-]{24,})\b'
+secret_group = 1
+keywords = ["sk-ant-"]
+
+[[rules]]
+id = "google-api-key"
+version = "1.0.0"
+description = "Possible Google / Gemini API key detected."
+severity = "high"
+confidence = "high"
+regex = '\b(AIza[0-9A-Za-z_-]{35})\b'
+secret_group = 1
+keywords = ["aiza"]
+
+[[rules]]
+id = "aws-access-key-id"
+version = "1.0.0"
+description = "Possible AWS IAM access key ID detected."
+severity = "high"
+confidence = "high"
+regex = '\b((?:AKIA|ASIA)[0-9A-Z]{16})\b'
+secret_group = 1
+keywords = ["akia", "asia"]
+
+[[rules]]
+id = "github-token"
+version = "1.0.0"
+description = "Possible GitHub personal access or app token detected."
+severity = "critical"
+confidence = "high"
+regex = '\b(gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{50,})\b'
+secret_group = 1
+keywords = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]
+
+[[rules]]
+id = "slack-token"
+version = "1.0.0"
+description = "Possible Slack API token detected."
+severity = "high"
+confidence = "high"
+regex = '\b(xox[baprs]-[0-9]{10,}-[0-9]{10,}-[A-Za-z0-9]{24,})\b'
+secret_group = 1
+keywords = ["xoxb-", "xoxa-", "xoxp-", "xoxr-", "xoxs-"]
+
+[[rules]]
+id = "stripe-api-key"
+version = "1.0.0"
+description = "Possible Stripe live or restricted-live secret key detected."
+severity = "critical"
+confidence = "high"
+regex = '\b((?:sk|rk)_live_[0-9A-Za-z]{24,})\b'
+secret_group = 1
+keywords = ["sk_live_", "rk_live_"]
+
+[[rules]]
+id = "jwt-token"
+version = "1.0.0"
+description = "Possible JSON Web Token (JWT) detected."
+severity = "medium"
+confidence = "medium"
+regex = '\b(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b'
+secret_group = 1
+keywords = ["eyj"]
+
+[[rules]]
+id = "private-key-header"
+version = "1.0.0"
+description = "Possible asymmetric private key PEM header detected."
+severity = "critical"
+confidence = "high"
+regex = '(-----BEGIN (?:(?:(?:RSA|EC|DSA|OPENSSH|ENCRYPTED) )?PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----)'
+secret_group = 1
+keywords = ["private key-----", "private key block-----"]
+
+[[rules]]
+id = "database-url"
+version = "1.0.0"
+description = "Possible database connection string with embedded credentials detected."
+severity = "high"
+confidence = "high"
+regex = '''(?i)\b((?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?)://[^\s:@/"'<>]*:[^\s:@/"'<>]+@[^\s/"'<>?#]+(?:/[^\s"'<>?#]*)?)'''
+secret_group = 1
+keywords = ["postgres://", "postgresql://", "mysql://", "mongodb://", "mongodb+srv://", "redis://", "rediss://"]
+
+[[rules]]
+id = "generic-api-key"
+version = "1.0.0"
+description = "Possible keyword-prefixed API key or token assignment detected."
+severity = "medium"
+confidence = "low"
+regex = '''(?i)(?:api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)["']?\s*[:=]\s*["']?([A-Za-z0-9._~+/=-]{20,})["']?'''
+secret_group = 1
+keywords = ["api_key", "api-key", "apikey", "secret_key", "secret-key", "secretkey", "access_token", "access-token", "accesstoken", "auth_token", "auth-token", "authtoken", "client_secret", "client-secret", "clientsecret"]

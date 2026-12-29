@@ -1,0 +1,4 @@
+# Must not match generic-api-key: short value, env lookup, or unrelated key
+API_KEY = "changeme"
+API_KEY = os.environ.get("SERVICE_TOKEN")
+USER_DISPLAY_NAME = "synthetic_user_display_name_12345"

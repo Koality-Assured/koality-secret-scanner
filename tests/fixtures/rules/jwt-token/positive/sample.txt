@@ -1,0 +1,2 @@
+# Synthetic unsigned (alg: none) JWT with dummy signature (not real)
+eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJzeW50aGV0aWMtZGVtbyIsImlhdCI6MH0.synthetic_signature_0000
