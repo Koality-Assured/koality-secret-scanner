@@ -105,8 +105,14 @@ class RulePackDetector:
                     ):
                         continue
 
-                if rule.stopwords and matches_stopword(evidence, rule.stopwords):
-                    continue
+                if rule.stopwords:
+                    sw_target = (
+                        found.group(rule.stopword_group) or ""
+                        if rule.stopword_group is not None
+                        else evidence
+                    )
+                    if matches_stopword(sw_target, rule.stopwords):
+                        continue
 
                 if (
                     rule.entropy_threshold is not None

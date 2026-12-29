@@ -18,26 +18,40 @@ MAX_DECODE_TOTAL_BYTES = 1024 * 1024
 MAX_DECODE_CANDIDATES_PER_TARGET = 256
 MIN_BASE64_TOKEN_LEN = 20
 
-_ALLOW_TOKEN_RE = re.compile(
-    r"(?<![A-Za-z0-9_:-])(?:koality-secret:allow|tool:allow)(?![A-Za-z0-9_:-])",
-    re.IGNORECASE,
+_ALLOW_TOKEN_BODY = r"(?:koality-secret:allow|tool:allow)(?![A-Za-z0-9_:-])"
+_ALLOW_AFTER_MARKER_RE = re.compile(
+    rf"\A\s*{_ALLOW_TOKEN_BODY}",
+    re.IGNORECASE | re.ASCII,
 )
-_LEADING_COMMENT_RE = re.compile(r"\A\s*(?:#|//|--|/\*|<!--|;)")
 _PREV_LINE_ALLOW_RE = re.compile(
-    r"\A\s*(?:#|//|--|/\*|<!--|;)\s*(?:koality-secret:allow|tool:allow)(?![A-Za-z0-9_:-])",
-    re.IGNORECASE,
+    rf"\A\s*(?:#|//|--|;)\s*{_ALLOW_TOKEN_BODY}",
+    re.IGNORECASE | re.ASCII,
 )
-_TRAILING_COMMENT_RE = re.compile(r"(?:\A|\s)(?:#|//|--|/\*|<!--|;)")
+_PREV_LINE_BLOCK_ALLOW_RE = re.compile(
+    rf"\A\s*(?:(?:/\*\s*{_ALLOW_TOKEN_BODY}.*?\*/)|(?:<!--\s*{_ALLOW_TOKEN_BODY}.*?-->))\s*\Z",
+    re.IGNORECASE | re.ASCII,
+)
+_LEADING_LINE_COMMENT_RE = re.compile(
+    rf"\A\s*(?:#|//|--|;)\s*{_ALLOW_TOKEN_BODY}",
+    re.IGNORECASE | re.ASCII,
+)
+_LEADING_BLOCK_COMMENT_RE = re.compile(
+    rf"\A\s*(?:(?:/\*\s*{_ALLOW_TOKEN_BODY}.*?\*/)|(?:<!--\s*{_ALLOW_TOKEN_BODY}.*?-->))",
+    re.IGNORECASE | re.ASCII,
+)
 _BASE64_CANDIDATE_RE = re.compile(
-    rf"(?<![A-Za-z0-9+/=_-])([A-Za-z0-9+/=_-]{{{MIN_BASE64_TOKEN_LEN},}})(?![A-Za-z0-9+/=_-])"
+    rf"(?<![A-Za-z0-9+/_-])([A-Za-z0-9+/_-]{{{MIN_BASE64_TOKEN_LEN},}}={{0,2}})(?![A-Za-z0-9+/_=-])",
+    re.ASCII,
 )
-_BASE64_VALID_CHARS_RE = re.compile(r"\A[A-Za-z0-9+/]+={0,2}\Z")
+_BASE64_VALID_CHARS_RE = re.compile(r"\A[A-Za-z0-9+/]+={0,2}\Z", re.ASCII)
 _HEX_BYTES = frozenset(b"0123456789abcdefABCDEF")
 _ALLOWED_CONTROL_CHARS = frozenset({"\n", "\r", "\t"})
+_LINE_COMMENT_MARKERS = ("//", "--", "#")
+_BLOCK_COMMENT_MARKERS = (("<!--", "-->"), ("/*", "*/"))
 
 
 def shannon_entropy(text: str) -> float:
-    """Compute Shannon entropy in bits per character for text."""
+    """Compute Shannon entropy in bits per Unicode code point for text."""
     if not text:
         return 0.0
     length = len(text)
@@ -48,12 +62,108 @@ def shannon_entropy(text: str) -> float:
     return 0.0 if entropy == 0.0 else entropy
 
 
+def _is_ascii_alnum(ch: str) -> bool:
+    return ("a" <= ch <= "z") or ("0" <= ch <= "9")
+
+
 def matches_stopword(evidence: str, stopwords: tuple[str, ...]) -> bool:
-    """Return True if any pre-lowercased stopword appears in evidence (case-insensitive)."""
+    """Return True if any pre-lowercased stopword matches evidence (case-insensitive).
+
+    Matching policy:
+      - Repeated-character fill patterns (single unique char, len >= 4, e.g.
+        `00000000`, `xxxxxxxx`) match as substrings anywhere in `evidence`.
+      - Word/phrase stopwords (e.g. `example`, `dummy`, `placeholder`,
+        `changeme`) require ASCII alphanumeric token boundaries so high-entropy
+        random tokens that happen to contain those letters are not suppressed.
+    """
     if not stopwords or not evidence:
         return False
     lowered = evidence.lower()
-    return any(sw in lowered for sw in stopwords)
+    ev_len = len(lowered)
+
+    for sw in stopwords:
+        if sw not in lowered:
+            continue
+        # Repeated-character mask/fill run (e.g., "00000000", "xxxxxxxx").
+        if len(sw) >= 4 and len(set(sw)) == 1:
+            return True
+        # ASCII alphanumeric token-bounded check across all occurrences.
+        sw_len = len(sw)
+        pos = 0
+        while True:
+            idx = lowered.find(sw, pos)
+            if idx == -1:
+                break
+            end = idx + sw_len
+            left_ok = idx == 0 or not _is_ascii_alnum(lowered[idx - 1])
+            right_ok = end == ev_len or not _is_ascii_alnum(lowered[end])
+            if left_ok and right_ok:
+                return True
+            pos = idx + 1
+    return False
+
+
+def _has_trailing_inline_allow(line: str, min_offset: int) -> bool:
+    """Return True if a real comment outside string literals starts with an allow token.
+
+    Tracks single/double quote state (with backslash escapes) so comment markers
+    embedded inside open string literals are ignored. Mid-line `;` is NOT treated
+    as a comment marker because it terminates statements in C/JS/TS/Java/SQL/etc.
+    The allow token must appear as the first token immediately after the comment
+    marker, preventing prose/negation bypasses.
+    """
+    n = len(line)
+    quote: str | None = None
+    escape = False
+    i = 0
+
+    while i < n:
+        ch = line[i]
+        if quote is not None:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == quote:
+                quote = None
+            i += 1
+            continue
+
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            continue
+
+        # Check block comment markers (require matching closer).
+        matched_block = False
+        for opener, closer in _BLOCK_COMMENT_MARKERS:
+            if line.startswith(opener, i):
+                close_idx = line.find(closer, i + len(opener))
+                if close_idx == -1:
+                    # Unclosed block comment: do not treat as valid allow annotation.
+                    return False
+                body = line[i + len(opener) : close_idx]
+                if i >= min_offset and (i == 0 or line[i - 1].isspace()):
+                    if _ALLOW_AFTER_MARKER_RE.match(body):
+                        return True
+                i = close_idx + len(closer)
+                matched_block = True
+                break
+        if matched_block:
+            continue
+
+        # Check line comment markers (`//`, `--`, `#`). Stop scanning at the first
+        # real line comment so subsequent markers inside prose cannot spoof allow.
+        for marker in _LINE_COMMENT_MARKERS:
+            if line.startswith(marker, i) and (i == 0 or line[i - 1].isspace()):
+                if i >= min_offset:
+                    body = line[i + len(marker) :]
+                    return bool(_ALLOW_AFTER_MARKER_RE.match(body))
+                return False
+
+        i += 1
+
+    return False
 
 
 def is_line_allowlisted(
@@ -65,16 +175,17 @@ def is_line_allowlisted(
 ) -> bool:
     """Return True if a match span is suppressed by an inline comment allow annotation.
 
-    Recognized tokens (case-insensitive, word-bounded):
+    Recognized tokens (ASCII, case-insensitive, word-bounded, first token in comment):
       - `koality-secret:allow`
       - `tool:allow`
 
     Accepted placement:
-      1. Trailing comment on any line in `[start_line, end_line]` after the matched span
-         (comment marker `#`, `//`, `--`, `/*`, `<!--`, or `;` at start or after whitespace).
-      2. Leading comment on `start_line` before the matched span.
-      3. Comment-only line immediately preceding `start_line` whose first token is the
-         allow annotation.
+      1. Comment-only line immediately preceding `start_line` (`#`, `//`, `--`, `;`,
+         or closed `/* ... */` / `<!-- ... -->`).
+      2. Leading comment on `start_line` before the matched span (`#`, `//`, `--`, `;`,
+         or closed `/* ... */` / `<!-- ... -->`).
+      3. Trailing comment outside string literals on any line in `[start_line, end_line]`
+         after the matched span (`#`, `//`, `--`, or closed `/* ... */` / `<!-- ... -->`).
     """
     if not lines or start_line < 1:
         return False
@@ -86,29 +197,35 @@ def is_line_allowlisted(
     # 1. Previous-line comment-only allow annotation.
     if start_line > 1:
         prev_line = lines[start_line - 2]
-        if _PREV_LINE_ALLOW_RE.match(prev_line):
+        if _PREV_LINE_ALLOW_RE.match(prev_line) or _PREV_LINE_BLOCK_ALLOW_RE.match(
+            prev_line
+        ):
             return True
 
     # 2. Leading comment on start_line before the match.
     first_line = lines[start_line - 1]
     prefix = first_line[: max(0, start_col_0)]
-    if _LEADING_COMMENT_RE.match(prefix) and _ALLOW_TOKEN_RE.search(prefix):
+    if prefix and (
+        _LEADING_LINE_COMMENT_RE.match(prefix)
+        or _LEADING_BLOCK_COMMENT_RE.match(prefix)
+    ):
         return True
 
-    # 3. Trailing comment on any line covered by the match.
+    # 3. Trailing comment outside string literals on lines covered by the match.
     clamped_end_line = min(max(end_line, start_line), total_lines)
     for line_no in range(start_line, clamped_end_line + 1):
         line = lines[line_no - 1]
-        if line_no == clamped_end_line and end_col_0 > 0:
-            # Include the preceding character so \A does not masquerade as whitespace.
-            search_slice = line[end_col_0 - 1 :]
+        if line_no == start_line and line_no == clamped_end_line:
+            min_offset = max(0, end_col_0)
+        elif line_no == start_line:
+            min_offset = max(0, start_col_0)
+        elif line_no == clamped_end_line:
+            min_offset = max(0, end_col_0)
         else:
-            search_slice = line
-        comment_match = _TRAILING_COMMENT_RE.search(search_slice)
-        if comment_match is not None:
-            comment_tail = search_slice[comment_match.start() :]
-            if _ALLOW_TOKEN_RE.search(comment_tail):
-                return True
+            min_offset = 0
+
+        if _has_trailing_inline_allow(line, min_offset):
+            return True
 
     return False
 

@@ -101,8 +101,11 @@ version = "1.1.0"
 description = "Possible database connection string with embedded credentials detected."
 severity = "high"
 confidence = "high"
-regex = '''(?i)\b((?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?)://[^\s:@/"'<>]*:[^\s:@/"'<>]+@[^\s/"'<>?#]+(?:/[^\s"'<>?#]*)?)'''
+# Group 1: full URL (evidence). Group 2: password component (stopword target so
+# placeholder usernames/hosts/db names never suppress a real password).
+regex = '''(?i)\b((?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?)://[^\s:@/"'<>]*:([^\s:@/"'<>]+)@[^\s/"'<>?#]+(?:/[^\s"'<>?#]*)?)'''
 secret_group = 1
+stopword_group = 2
 keywords = ["postgres://", "postgresql://", "mysql://", "mongodb://", "mongodb+srv://", "redis://", "rediss://"]
 stopwords = ["changeme", "your_password", "your-password", "replace_me", "replaceme", "xxxxxxxx"]
 
@@ -116,6 +119,9 @@ regex = '''(?i)(?:api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|cli
 secret_group = 1
 keywords = ["api_key", "api-key", "apikey", "secret_key", "secret-key", "secretkey", "access_token", "access-token", "accesstoken", "auth_token", "auth-token", "authtoken", "client_secret", "client-secret", "clientsecret"]
 entropy_threshold = 3.5
+# Word/phrase stopwords use ASCII alphanumeric token boundaries so random
+# high-entropy keys containing e.g. "example" or "dummy" inline are retained;
+# single-character repeated runs (len >= 4) match as substrings anywhere.
 stopwords = [
     "placeholder",
     "changeme",

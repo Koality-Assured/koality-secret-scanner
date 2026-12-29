@@ -30,9 +30,9 @@ This repository implements **Slices 0, 1, and 2** of `koality-secret-scanner`:
 - **Bundled `pack-v1` (default)**: versioned independently of the engine at [`rules/pack-v1/pack.toml`](rules/pack-v1/pack.toml) (`pack_version = "1.1.0"`, 11 rules; see [`rules/pack-v1/CHANGELOG.md`](rules/pack-v1/CHANGELOG.md) for measured FP/recall metrics). The empty v0 pack remains available at [`rules/empty-pack/pack.toml`](rules/empty-pack/pack.toml) via `--rules rules/empty-pack`.
 - **Entropy & FP controls** ([`src/secret_scanner/filters.py`](src/secret_scanner/filters.py)):
   - **Keyword prefilters**: case-insensitive substring gate executed before regex matching.
-  - **Shannon entropy scoring**: per-rule `entropy_threshold` (bits/char) evaluated on the rule's `secret_group` capture, with optional pack-level `default_entropy_threshold` (`0.0` explicitly disables gating on a rule; documented generic default `DEFAULT_ENTROPY_THRESHOLD = 3.5`).
-  - **Stopwords filtering**: per-rule case-insensitive substring suppression for doc/placeholder values.
-  - **Inline allow annotations**: comment-scoped `koality-secret:allow` and `tool:allow` tokens (case-insensitive, word-bounded).
+  - **Shannon entropy scoring**: per-rule `entropy_threshold` (bits per Unicode code point, `[0.0, 8.0]`) evaluated on the rule's `secret_group` capture, with optional pack-level `default_entropy_threshold` (`0.0` explicitly disables gating on a rule; `-0.0` normalized to `0.0`; documented generic default `DEFAULT_ENTROPY_THRESHOLD = 3.5`).
+  - **Stopwords filtering**: per-rule case-insensitive suppression targeting `stopword_group` (when set, e.g. password-only for `database-url`) or `secret_group`, using ASCII alphanumeric token boundaries for word/phrase stopwords and substring matching for repeated-char fills (`00000000`, `xxxxxxxx`, etc.).
+  - **Inline allow annotations**: ASCII, comment-scoped `koality-secret:allow` and `tool:allow` tokens required as the first token inside real comments outside string literals (case-insensitive, word-bounded; block comments require closing `*/` / `-->`).
   - **Opt-in single-pass decoding**: `--decode-base64` (base64/base64url) and `--decode-url` (pure-stdlib RFC 3986 percent decoding, zero `urllib` import), bounded in input/output/total bytes and candidate count, with no recursive decoding and no self-allowlisting from decoded payloads.
 - **Rule lint gate**: [`scripts/lint_rules.py`](scripts/lint_rules.py) validates schema, non-empty descriptions, keyword prefilters, nested-quantifier heuristic + bounded timing probe, and mandatory positive/negative synthetic fixtures under `tests/fixtures/rules/<rule_id>/{positive,negative}/` (using documented `*.parts.json` segment assembly for provider shapes that would otherwise trip GitHub Push Protection).
 - **Envelope v0 emission & validation**: validates every output against the vendored canonical schema at [`schemas/findings-envelope-v0.schema.json`](schemas/findings-envelope-v0.schema.json) (`Koality-Assured/koality-findings-normalizer@fb3e585`; see [`schemas/PROVENANCE.md`](schemas/PROVENANCE.md)).
@@ -103,16 +103,16 @@ koality-secret-scanner scan --path ./my-repo --decode-base64 --decode-url
 
 ### Inline Allow Annotations
 
-Suppress intentional synthetic or non-secret values with either exact comment token (case-insensitive, word-bounded):
+Suppress intentional synthetic or non-secret values with either exact comment token (ASCII, case-insensitive, word-bounded, **first token** after the comment marker):
 
 - `koality-secret:allow`
 - `tool:allow`
 
-Supported placements (comment markers: `#`, `//`, `--`, `/*`, `<!--`, `;`):
+Supported placements:
 
-- Trailing comment on the same line after the match, separated by whitespace (e.g. `api_key = "..."  # koality-secret:allow` or `const k = "..."; // tool:allow`).
-- Leading comment on the same line before the match (e.g. `/* tool:allow */ api_key = "..."`).
-- Comment-only line immediately preceding the match (e.g. `# koality-secret:allow` followed by the assignment line).
+- Trailing comment outside string literals on the same line after the match, separated by whitespace (`#`, `//`, `--`, or closed `/* ... */` / `<!-- ... -->`; mid-line `;` is ignored so statement terminators cannot spoof suppression).
+- Leading comment on the same line before the match (`#`, `//`, `--`, `;`, or closed `/* ... */` / `<!-- ... -->`).
+- Comment-only line immediately preceding the match (`#`, `//`, `--`, `;`, or closed `/* ... */` / `<!-- ... -->`).
 
 Encoded payloads cannot self-allowlist: allow annotations inside decoded base64 or URL-encoded text are ignored; only annotations visible in the source text apply.
 

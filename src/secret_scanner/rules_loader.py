@@ -9,7 +9,13 @@ import tomllib
 from pathlib import Path
 from typing import Any, cast
 
-from secret_scanner.models import Confidence, Rule, RulePack, Severity
+from secret_scanner.models import (
+    MAX_ENTROPY_THRESHOLD,
+    Confidence,
+    Rule,
+    RulePack,
+    Severity,
+)
 
 SUPPORTED_PACK_SCHEMA_VERSION = "0"
 VALID_SEVERITIES = ("critical", "high", "medium", "low", "info")
@@ -41,6 +47,7 @@ _ALLOWED_RULE_KEYS = frozenset(
         "keywords",
         "entropy_threshold",
         "stopwords",
+        "stopword_group",
     }
 )
 _REQUIRED_RULE_KEYS = frozenset({"id", "severity", "confidence", "regex"})
@@ -105,14 +112,14 @@ def _validate_non_empty_str(value: Any, field_name: str) -> str:
 def _validate_entropy_threshold(value: Any, field_name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise RulePackError(
-            f"Field '{field_name}' must be a non-negative finite number"
+            f"Field '{field_name}' must be a finite number in [0.0, {MAX_ENTROPY_THRESHOLD}]"
         )
     result = float(value)
-    if not math.isfinite(result) or result < 0.0:
+    if not math.isfinite(result) or result < 0.0 or result > MAX_ENTROPY_THRESHOLD:
         raise RulePackError(
-            f"Field '{field_name}' must be a non-negative finite number"
+            f"Field '{field_name}' must be a finite number in [0.0, {MAX_ENTROPY_THRESHOLD}]"
         )
-    return result
+    return 0.0 if result == 0.0 else result
 
 
 def _validate_rule(
@@ -217,6 +224,18 @@ def _validate_rule(
             )
         stopwords = tuple(validated_sw)
 
+    stopword_group: int | None = None
+    if "stopword_group" in raw:
+        raw_sw_group = raw["stopword_group"]
+        if isinstance(raw_sw_group, bool) or not isinstance(raw_sw_group, int):
+            raise RulePackError(f"rules[{index}].stopword_group must be an integer")
+        if raw_sw_group < 0 or raw_sw_group > pattern.groups:
+            raise RulePackError(
+                f"rules[{index}].stopword_group ({raw_sw_group}) out of range "
+                f"for pattern with {pattern.groups} capture group(s)"
+            )
+        stopword_group = raw_sw_group
+
     return Rule(
         id=rule_id,
         severity=cast(Severity, severity),
@@ -228,6 +247,7 @@ def _validate_rule(
         keywords=keywords,
         entropy_threshold=entropy_threshold,
         stopwords=stopwords,
+        stopword_group=stopword_group,
     )
 
 
